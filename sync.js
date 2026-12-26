@@ -42,13 +42,66 @@ export function apply(p,s){
  p.Selected=s.part;adjust(p)
  if(p.Parts.some(t=>t.Goal&&t.Row>t.Goal))throw Error('Ряды выходят за границы этапа')
 }
+// MQTT 3.1.1 clean sessions, QoS 0, no retained messages.
+const field=s=>[s.length>>8,s.length&255,...encoder.encode(s)]
+const frame=(type,data)=>{
+ let size=data.length,header=[type]
+ do{const digit=size%128;size=Math.floor(size/128);header.push(digit+(size?128:0))}while(size)
+ return new Uint8Array([...header,...data])
+}
+export function transport(topic,opened,receive,down){
+ const socket=new WebSocket('wss://public.cloud.shiftr.io/','mqtt')
+ socket.binaryType='arraybuffer'
+ let pending=new Uint8Array(),closed=false,ready=false,last=Date.now()
+ const send=(type,data)=>socket.send(frame(type,data))
+ function close(){closed=true;clearInterval(ping);socket.onclose=null;socket.close()}
+ function fail(){if(!closed){close();down()}}
+ const ping=setInterval(()=>{
+  if(Date.now()-last>(ready?65000:20000))return fail()
+  if(ready&&socket.readyState===1)send(192,[])
+ },20000)
+ socket.onclose=fail
+ socket.onopen=()=>send(16,[...field('MQTT'),4,194,0,60,...field(id().replaceAll('-','').slice(0,22)),...field('public'),...field('public')])
+ socket.onmessage=e=>{
+  if(closed)return
+  try{
+   last=Date.now()
+   if(e.data.byteLength>65536)return fail()
+   const joined=new Uint8Array(pending.length+e.data.byteLength)
+   joined.set(pending);joined.set(new Uint8Array(e.data),pending.length);pending=joined
+   while(pending.length>=2){
+    let i=1,size=0,factor=1,d
+    do{
+     if(i>4)return fail()
+     if(i>=pending.length)return
+     d=pending[i++];size+=(d&127)*factor;factor*=128
+    }while(d&128)
+    if(size>16384)return fail()
+    if(i+size>pending.length)return
+    const type=pending[0],data=pending.slice(i,i+size)
+    pending=pending.slice(i+size)
+    if(type===32){
+     if(data[1]!==0)return fail()
+     send(130,[0,1,...field(topic),0])
+    }else if(type===144){
+     if(data[2]!==0)return fail()
+     ready=true;opened()
+    }else if(type===48&&ready){
+     const n=2+data[0]*256+data[1],decode=new TextDecoder()
+     if(decode.decode(data.slice(2,n)).replace(/^\//,'')===topic)receive(decode.decode(data.slice(n)))
+    }
+   }
+  }catch{fail()}
+ }
+ return {close,publish:text=>{if(!ready||socket.readyState!==1)throw Error();send(48,[...field(topic),...encoder.encode(text)])}}
+}
 export function progress({read,commit,status}){
- let wire,ws,session,remote,seen=0,epoch=0,queued,backoff,timeout,watchdog,lastTime=0
+ let wire,ws,session,remote,seen=0,epoch=0,queued,backoff,timeout,echo
  let conflicts=[],sent={},chain=Promise.resolve(),waiting=false
  const active=()=>!document.hidden&&navigator.onLine!==false
  function stop(){
-  epoch++;clearTimeout(queued);clearTimeout(backoff);clearTimeout(timeout);clearInterval(watchdog)
-  if(ws){ws.onclose=null;ws.onerror=null;ws.close()}
+  epoch++;clearTimeout(queued);clearTimeout(backoff);clearTimeout(timeout);clearTimeout(echo)
+  if(ws)ws.close()
   ws=wire=remote=null;conflicts=[];sent={};timeout=null;waiting=false
  }
  function retry(reason='Нет связи · сохранено здесь'){
@@ -58,16 +111,15 @@ export function progress({read,commit,status}){
  async function publish(data){
   const n=epoch
   try{
-   const url='https://ntfy.sh/'+wire.topic+'?cache=no&firebase=no'
    const body=await wire.seal(data)
    if(n!==epoch)return
-   const r=await fetch(url,{method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',body,signal:AbortSignal.timeout(20000)})
-   if(n===epoch&&!r.ok)retry(r.status===429?'Лимит обмена · сохранено здесь':'Отправка · HTTP '+r.status)
+   ws.publish(body)
   }catch(e){if(n===epoch){if(e.message==='Слишком много этапов')status(e.message);else retry('Не удалось отправить · сохранено здесь')}}
  }
  function hello(){
   session=id();seen=0;remote=null;sent={};clearTimeout(timeout);timeout=null;waiting=true
-  status('Жду ПК')
+  status('Проверяю связь…')
+  clearTimeout(echo);echo=setTimeout(()=>{if(waiting)retry('Нет ответа · сохранено здесь')},14000)
   publish({kind:'hello',session})
  }
  function schedule(){
@@ -113,7 +165,7 @@ export function progress({read,commit,status}){
   }).catch(e=>{if(n===epoch)status(e.message==='Редактирование'?'Закрой редактор':'Проверь копии')})
   return chain
  }
- async function start(useStream=false){
+ async function start(){
   stop()
   const code=localStorage.getItem('pair81')
   if(!code){status('');return}
@@ -124,34 +176,18 @@ export function progress({read,commit,status}){
    const c=await channel(code)
    if(n!==epoch)return
    wire=c
-   if(useStream){
-    status('Подключаюсь по HTTPS…')
-    ws=new EventSource('https://ntfy.sh/'+c.topic+'/sse')
-    ws.addEventListener('open',e=>{if(n===epoch&&e.data)hello()})
-    ws.addEventListener('keepalive',()=>{if(n===epoch)lastTime=Date.now()})
-    ws.onerror=()=>{if(n===epoch)retry('Сервис недоступен · сохранено здесь')}
-   }else{
-    ws=new WebSocket('wss://ntfy.sh/'+c.topic+'/ws')
-    ws.onclose=()=>{if(n===epoch)start(true)}
-   }
-   lastTime=Date.now()
-   watchdog=setInterval(()=>{if(Date.now()-lastTime>90000){if(useStream)retry();else start(true)}},15000)
-
-   ws.onmessage=async e=>{
+   ws=transport(c.topic,()=>{if(n===epoch)hello()},async text=>{
     if(n!==epoch)return
-    lastTime=Date.now()
     try{
-     const obj=JSON.parse(e.data)
-     if(obj.event==='open')return hello()
-     if(obj.event!=='message')return
-     const m=await c.open(obj.message)
+     const m=await c.open(text)
      if(n!==epoch)return
+     if(m.kind==='hello'&&m.session===session&&waiting){clearTimeout(echo);status('Жду ПК');return}
      if(m.kind==='ready')return hello()
      if(m.kind!=='state'||m.session!==session||!m.items||!Number.isSafeInteger(m.seq)||m.seq<=seen||!m.rev)return
-     clearTimeout(timeout);timeout=null;waiting=false;seen=m.seq;remote=m;run()
+     clearTimeout(echo);clearTimeout(timeout);timeout=null;waiting=false;seen=m.seq;remote=m;run()
     }catch{}
-   }
-  }catch{if(n===epoch){if(useStream)retry();else start(true)}}
+   },()=>{if(n===epoch)retry()})
+  }catch{if(n===epoch)retry()}
  }
  async function choose(issue,mine){
   const src=read(),p=src.book.Projects.find(q=>q.SyncId===issue.key)

@@ -335,7 +335,7 @@ async function action(a,i){
  else{let q=parsePlan(raw);if(!confirm(q.Name+' · '+q.Parts.length+' этапов. Добавить в изделия?'))return;add(q)}
  close();changed()})
  if(a==='mic'||a==='train'){if(!canMic)return panel();mutedUntil=0;window.speechSynthesis?.cancel();if(!t)throw Error('Сначала выбери изделие');await toggleMic(a==='train');wake();return}
- if(a==='more')return popup('Рядок 8.1.3',btn('sync81','Синхронизация с ПК','wide mint')+(!standalone()?btn('install','На экран «Домой»','wide mint'):'')+btn('audio','Голос и сигналы','wide wine')+'<p>'+(offline?'Приложение готово к работе без интернета.':'Для первого запуска нужен интернет. Дождись отметки «Готово офлайн».')+'</p>'+btn('import','Открыть .ryadok или копию','wide mint')+(book?btn('download','Сохранить копию с файлами','wide'):'')+'<small>Изделия хранятся на этом устройстве. Сохрани копию в «Файлы» перед удалением приложения или очисткой данных Safari. Восстановление добавит изделия к текущим.</small>')
+ if(a==='more')return popup('Рядок 8.2',btn('sync81','Синхронизация с ПК','wide mint')+(!standalone()?btn('install','На экран «Домой»','wide mint'):'')+btn('audio','Голос и сигналы','wide wine')+'<p>'+(offline?'Приложение готово к работе без интернета.':'Для первого запуска нужен интернет. Дождись отметки «Готово офлайн».')+'</p>'+btn('import','Открыть .ryadok или копию','wide mint')+(book?btn('download','Сохранить копию с файлами','wide'):'')+'<small>Изделия хранятся на этом устройстве. Сохрани копию в «Файлы» перед удалением приложения или очисткой данных Safari. Восстановление добавит изделия к текущим.</small>')
  if(a==='download')return backup()
  if(a==='doc')return showDoc()
  if(a==='attach')return attach(p)
@@ -355,13 +355,14 @@ const sync81=progress({
  read:()=>state,
  status:value=>{syncStatus=value;badge();if($('#connection81')){$('#connection81').textContent=value||'Не подключено';if(choice81!==sync81.issue())syncPanel()}},
  commit:(next,base,changedRows)=>{
-  if(changedRows&&modal.open&&!viewer&&!$('#connection81'))throw Error("Редактирование")
+  if(changedRows&&modal.open&&!viewer&&!$('#connection81')&&!body.querySelector?.('[data-a=sync81]'))throw Error("Редактирование")
   const previous=state,old=book
   state={...state,book:copy(next),base}
   try{persist()}catch(e){state=previous;throw e}
   if(!changedRows)return
   book=next
   const [p,t]=current(book),[q,u]=current(old)
+  if(!q){draw();notify('Изделия получены с ПК');return}
   if(viewer&&p.Selected!==q.Selected)close()
   draw()
   if(viewer)paintGrid()
@@ -380,10 +381,10 @@ function syncPanel(){
   if(diff)html+='<small>Провязано · телефон / ПК</small>'+diff
   html+='<h3>'+esc(c.name)+'</h3><p>Прогресс различается. Какой вариант оставить для всего изделия?</p>'+btn('phone81','Телефон<br>'+label(c.phone),'wide mint')+btn('pc81','Компьютер<br>'+label(c.pc),'wide rose')+btn('download','Сохранить копию телефона','wide plain')
  }
- html+='<p>Обмениваемся рядами и этапами изделий из одной копии. Открой Рядок 8.1 на ПК и телефоне с интернетом. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>'
- if(!enabled)html+='<p>На ПК нажми «Синхронизация 8.1» → «Включить». Наведи камеру на QR-код в окне Рядка.</p>'+btn('scanQR','Сканировать QR-код','wide mint')+'<form id="pairform"><label>Личный код<input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="22 символа"></label><button class="wide wine">Подключить</button></form>'
+ html+='<p>Открой Рядок 8.2 на ПК. Новые изделия с компьютера появятся здесь автоматически. У общих изделий синхронизируются ряды и этапы. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>'
+ if(!enabled)html+='<p>На ПК нажми «Синхронизация 8.2» → «Включить». Наведи камеру на QR-код в окне Рядка.</p>'+btn('scanQR','Сканировать QR-код','wide mint')+'<form id="pairform"><label>Личный код<input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="22 символа"></label><button class="wide wine">Подключить</button></form>'
  else html+=btn('connect81','Сверить сейчас','wide mint')+btn('unlink81','Отключить на телефоне','wide plain')
- popup('Синхронизация с ПК',html+'<small>Через публичные тестовые серверы EMQX и shiftr.io передаётся зашифрованный прогресс. Сервисы видят IP и время обмена. PDF, названия и звук остаются на устройстве. Код даёт доступ к изменению рядов, храни его в тайне.</small>')
+ popup('Синхронизация с ПК',html+'<small>Через публичные тестовые серверы EMQX и shiftr.io передаются зашифрованные планы, названия, заметки и прогресс. Сервисы видят IP и время обмена. PDF, фотографии и звук остаются на устройстве. Код даёт доступ к изменению рядов, храни его в тайне.</small>')
  if(!enabled)$('#pairform').onsubmit=async e=>{
   e.preventDefault()
   const key=e.target.elements.key.value.trim()

@@ -1,4 +1,4 @@
-import {id,uuid,adjust} from './core.js'
+import {id,uuid,adjust,valid} from './core.js'
 const encoder=new TextEncoder()
 const digest=async bytes=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
 const decode=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0))
@@ -96,12 +96,12 @@ export function transport(topic,opened,receive,down,alt=false){
  return {close,publish:text=>{if(!ready||socket.readyState!==1)throw Error();send(48,[...field(topic),...encoder.encode(text)])}}
 }
 export function progress({read,commit,status}){
- let wire,ws,session,remote,seen=0,epoch=0,queued,backoff,timeout,echo
+ let incoming,wire,ws,session,remote,seen=0,epoch=0,queued,backoff,timeout,echo
  let alternative=false,attempt=0,probe
  let conflicts=[],sent={},chain=Promise.resolve(),waiting=false
  const active=()=>!document.hidden&&navigator.onLine!==false
  function stop(){
-  epoch++;clearTimeout(probe);clearTimeout(queued);clearTimeout(backoff);clearTimeout(timeout);clearTimeout(echo)
+  incoming=null;epoch++;clearTimeout(probe);clearTimeout(queued);clearTimeout(backoff);clearTimeout(timeout);clearTimeout(echo)
   if(ws)ws.close()
   ws=wire=remote=null;conflicts=[];sent={};timeout=null;waiting=false
  }
@@ -119,7 +119,7 @@ export function progress({read,commit,status}){
   }catch(e){if(n===epoch){if(e.message==='Слишком много этапов')status(e.message);else retry('Не удалось отправить · сохранено здесь')}}
  }
  function hello(){
-  session=id();seen=0;remote=null;sent={};clearTimeout(timeout);timeout=null;waiting=true
+  incoming=null;session=id();seen=0;remote=null;sent={};clearTimeout(timeout);timeout=null;waiting=true
   status('Проверяю связь…')
   clearTimeout(echo);echo=setTimeout(()=>{if(waiting)retry('Нет ответа · сохранено здесь')},14000)
   publish({kind:'hello',session})
@@ -130,14 +130,53 @@ export function progress({read,commit,status}){
   if(remote){status('Сверяю…');queued=setTimeout(()=>run(),380)}
   else if(waiting)status('Сохранено · жду ПК')
  }
+ function receivePlan(m){
+  const r=incoming
+  if(!r||m.session!==session||m.rev!==r.state.rev||m.transfer!==r.transfer||remote!==r.state)return
+  if(!Number.isInteger(m.total)||m.total<1||m.total>750||!Number.isInteger(m.seq)||m.seq<0||m.seq>=m.total||typeof m.chunk!=='string'||m.chunk.length>2400)return
+  if(r.total&&r.total!==m.total||r.parts[m.seq]!==undefined)return
+  r.total=m.total;r.parts[m.seq]=m.chunk;r.got++
+  status('Получаю изделия · '+Math.floor(100*r.got/r.total)+'%')
+  clearTimeout(timeout)
+  if(r.got<r.total){timeout=setTimeout(hello,12000);return}
+  incoming=null;timeout=null
+  try{
+   const b=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(decode(r.parts.join(''))))
+   if(!valid(b)||b.Projects.length!==r.need.length||new Set(b.Projects.map(p=>p.SyncId)).size!==r.need.length||
+     b.Projects.some(p=>!r.need.includes(p.SyncId)||p.Asset||p.Pages?.length))throw Error()
+   remote.plans=b.Projects
+   run()
+  }catch{status('План не прочитан · нажми «Сверить сейчас»')}
+ }
  function run(){
   const n=epoch
   chain=chain.then(async()=>{
    if(n!==epoch||!remote)return
-   if(!read().book){status('Импортируй копию');return}
    const src=read(),rev=src.seq,m=remote
-   const book=structuredClone(src.book),base=structuredClone(src.base||{}),out={},issues=[]
+   const book=structuredClone(src.book||{Projects:[],Selected:0}),base=structuredClone(src.base||{}),out={},issues=[]
    let changed=false,shared=0,skipped=0
+   const need=Object.keys(m.items).filter(k=>uuid(k)&&!book.Projects.some(p=>p.SyncId===k))
+   if(need.length&&!m.active){status('Открой Рядок 8.2 на ПК');return}
+   if(need.length&&!m.plans){
+    if(incoming?.state===m)return
+    if(need.length>75){status('Слишком много изделий');return}
+    const transfer=id()
+    incoming={state:m,transfer,need,parts:[],got:0}
+    status('Получаю изделия с ПК…')
+    clearTimeout(timeout);timeout=setTimeout(hello,15000)
+    await publish({kind:'plans',session,rev:m.rev,transfer,need})
+    return
+   }
+   if(need.length){
+    for(const p of m.plans){
+     if(!need.includes(p.SyncId))continue
+     if(!same(await capture(p),m.items[p.SyncId]))throw Error('План изменился')
+     book.Projects.push(p);changed=true
+    }
+    if(!src.book)book.Selected=Math.max(0,book.Projects.findIndex(p=>p.SyncId===m.active))
+    if(!valid(book))throw Error()
+   }
+   if(!book.Projects.length){status('На ПК нет изделий');return}
    for(const p of book.Projects){
     const k=p.SyncId,r=m.items[k]
     if(!uuid(k)||!r)continue
@@ -185,9 +224,10 @@ export function progress({read,commit,status}){
      const m=await c.open(text)
      if(n!==epoch)return
      if(m.kind==='hello'&&m.session===session&&waiting){clearTimeout(echo);status(alternative?'Жду ПК · shiftr.io':'Жду ПК · EMQX');return}
+     if(m.kind==='plan')return receivePlan(m)
      if(m.kind==='ready')return hello()
      if(m.kind!=='state'||m.session!==session||!m.items||!Number.isSafeInteger(m.seq)||m.seq<=seen||!m.rev)return
-     attempt=0;clearTimeout(echo);clearTimeout(timeout);timeout=null;waiting=false;seen=m.seq;remote=m;run()
+     attempt=0;clearTimeout(echo);clearTimeout(timeout);timeout=null;waiting=false;incoming=null;seen=m.seq;delete m.plans;remote=m;run()
     }catch{}
    },()=>{if(n===epoch)retry(alternative?'Нет связи · shiftr.io':'Нет связи · EMQX')},alternative)
   }catch{if(n===epoch)retry()}

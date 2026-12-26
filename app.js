@@ -50,9 +50,10 @@ function badge(){
  $('#sync').className=(syncStatus?syncStatus==='Синхронно':offline)?'':'warn'
 }
 function popup(title,html){
+ stopScan()
  body.innerHTML='<div class="line"><h2>'+esc(title)+'</h2>'+btn('close','×','close')+'</div><div id="problem"></div>'+html
  if(!modal.open)modal.showModal();body.scrollTop=0;modal.scrollTop=0}
-function close(){if(syncStatus==="Закрой редактор")sync81.schedule();modal.close();viewer=null;if(gridURL){URL.revokeObjectURL(gridURL);gridURL=null}}
+function close(){stopScan();if(syncStatus==="Закрой редактор")sync81.schedule();modal.close();viewer=null;if(gridURL){URL.revokeObjectURL(gridURL);gridURL=null}}
 modal.addEventListener('cancel',e=>{e.preventDefault();close()})
 function draw(){
  if(rowToast){clearTimeout(toastID);$('#toast').style.display='none';rowToast=false}
@@ -282,6 +283,7 @@ function mark(t){
  }}
 }
 async function action(a,i){
+ if(a==='scanQR')return scanQR()
  if(a==='sync81'){if(mic)off();return syncPanel()}
  if(a==='connect81'){sync81.start();return syncPanel()}
  if(a==='unlink81'){if(!confirm('Сохранить ряды на телефоне и отключить обмен? Для отзыва кода нажми «Отвязать» на ПК.'))return;sync81.stop();localStorage.removeItem('pair81');state.base=null;persist();syncStatus='';badge();return syncPanel()}
@@ -333,7 +335,7 @@ async function action(a,i){
  else{let q=parsePlan(raw);if(!confirm(q.Name+' · '+q.Parts.length+' этапов. Добавить в изделия?'))return;add(q)}
  close();changed()})
  if(a==='mic'||a==='train'){if(!canMic)return panel();mutedUntil=0;window.speechSynthesis?.cancel();if(!t)throw Error('Сначала выбери изделие');await toggleMic(a==='train');wake();return}
- if(a==='more')return popup('Рядок 8.1.2',btn('sync81','Синхронизация с ПК','wide mint')+(!standalone()?btn('install','На экран «Домой»','wide mint'):'')+btn('audio','Голос и сигналы','wide wine')+'<p>'+(offline?'Приложение готово к работе без интернета.':'Для первого запуска нужен интернет. Дождись отметки «Готово офлайн».')+'</p>'+btn('import','Открыть .ryadok или копию','wide mint')+(book?btn('download','Сохранить копию с файлами','wide'):'')+'<small>Изделия хранятся на этом устройстве. Сохрани копию в «Файлы» перед удалением приложения или очисткой данных Safari. Восстановление добавит изделия к текущим.</small>')
+ if(a==='more')return popup('Рядок 8.1.3',btn('sync81','Синхронизация с ПК','wide mint')+(!standalone()?btn('install','На экран «Домой»','wide mint'):'')+btn('audio','Голос и сигналы','wide wine')+'<p>'+(offline?'Приложение готово к работе без интернета.':'Для первого запуска нужен интернет. Дождись отметки «Готово офлайн».')+'</p>'+btn('import','Открыть .ryadok или копию','wide mint')+(book?btn('download','Сохранить копию с файлами','wide'):'')+'<small>Изделия хранятся на этом устройстве. Сохрани копию в «Файлы» перед удалением приложения или очисткой данных Safari. Восстановление добавит изделия к текущим.</small>')
  if(a==='download')return backup()
  if(a==='doc')return showDoc()
  if(a==='attach')return attach(p)
@@ -366,6 +368,7 @@ const sync81=progress({
   if(p.Selected!==q.Selected||t.Row!==u.Row)alertRow(p,p.Selected!==q.Selected)
  }
 })
+let scanning=null
 function syncPanel(){
  const enabled=localStorage.getItem('pair81')
  choice81=sync81.issue()
@@ -378,7 +381,7 @@ function syncPanel(){
   html+='<h3>'+esc(c.name)+'</h3><p>Прогресс различается. Какой вариант оставить для всего изделия?</p>'+btn('phone81','Телефон<br>'+label(c.phone),'wide mint')+btn('pc81','Компьютер<br>'+label(c.pc),'wide rose')+btn('download','Сохранить копию телефона','wide plain')
  }
  html+='<p>Обмениваемся рядами и этапами изделий из одной копии. Открой Рядок 8.1 на ПК и телефоне с интернетом. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>'
- if(!enabled)html+='<p>На ПК нажми «Синхронизация 8.1» → «Включить». Скопируй текст QR-кода камерой iPhone и вставь сюда.</p><form id="pairform"><label>Личный код<input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="22 символа"></label><button class="wide wine">Подключить</button></form>'
+ if(!enabled)html+='<p>На ПК нажми «Синхронизация 8.1» → «Включить». Наведи камеру на QR-код в окне Рядка.</p>'+btn('scanQR','Сканировать QR-код','wide mint')+'<form id="pairform"><label>Личный код<input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="22 символа"></label><button class="wide wine">Подключить</button></form>'
  else html+=btn('connect81','Сверить сейчас','wide mint')+btn('unlink81','Отключить на телефоне','wide plain')
  popup('Синхронизация с ПК',html+'<small>Через публичные тестовые серверы EMQX и shiftr.io передаётся зашифрованный прогресс. Сервисы видят IP и время обмена. PDF, названия и звук остаются на устройстве. Код даёт доступ к изменению рядов, храни его в тайне.</small>')
  if(!enabled)$('#pairform').onsubmit=async e=>{
@@ -402,4 +405,71 @@ sync81.start()
 draw();wake()
 if('serviceWorker' in navigator){
  navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{offline=true;badge()}).catch(()=>notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'))
+}
+
+function stopScan(){
+ const s=scanning
+ if(!s)return
+ scanning=null
+ clearTimeout(s.timer)
+ clearTimeout(s.limit)
+ s.stream?.getTracks().forEach(t=>t.stop())
+ s.video.srcObject=null
+}
+function hideScanner(){
+ if(scanning)syncPanel()
+}
+window.addEventListener('pagehide',hideScanner)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hideScanner()})
+async function scanQR(){
+ if(localStorage.getItem('pair81'))return syncPanel()
+ if(mic)off()
+ popup('Сканировать QR-код','<video id="qrVideo" muted playsinline autoplay style="display:block;margin:auto;width:min(100%,40vh,330px);aspect-ratio:1;object-fit:cover;border-radius:20px;background:#232121"></video><p role="status" id="qrHint">Разреши доступ к камере. Звук не нужен.</p>'+btn('sync81','Отмена','wide plain'))
+ const video=$('#qrVideo'),hint=$('#qrHint')
+ const s=scanning={video}
+ function fail(text){
+  if(scanning!==s)return
+  syncPanel()
+  problem(Error(text))
+ }
+ s.limit=setTimeout(()=>fail('Камера выключена. Попробуй ещё раз или вставь код вручную.'),60000)
+ try{
+  const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false})
+  if(scanning!==s){stream.getTracks().forEach(t=>t.stop());return}
+  s.stream=stream
+  stream.getVideoTracks()[0].onended=()=>fail('Камера отключилась. Запусти сканер снова.')
+  video.muted=true
+  video.srcObject=stream
+  await Promise.all([video.play(),import('./jsQR.js')])
+  if(scanning!==s)return
+  hint.textContent='Помести QR-код с ПК целиком в кадр. Подключение начнётся автоматически.'
+  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true})
+  const size=canvas.width=canvas.height=600
+  function frame(){
+   if(scanning!==s)return
+   try{
+    if(video.readyState>=2){
+     const w=video.videoWidth,h=video.videoHeight,n=Math.min(w,h)
+     ctx.drawImage(video,(w-n)/2,(h-n)/2,n,n,0,0,size,size)
+     const qr=window.jsQR(ctx.getImageData(0,0,size,size).data,size,size,{inversionAttempts:'dontInvert'})
+     if(qr){
+      if(/^[A-Za-z0-9_-]{21}[AQgw]$/.test(qr.data)){
+       syncPanel()
+       const form=$('#pairform')
+       if(form){
+        form.elements.key.value=qr.data
+        form.requestSubmit ? form.requestSubmit() : form.querySelector('button').click()
+       }
+       return
+      }
+      hint.textContent='Этот код не подходит. Покажи QR-код из окна синхронизации Рядка на ПК.'
+     }
+    }
+    s.timer=setTimeout(frame,180)
+   }catch{fail('Не удалось прочитать изображение. Открой сканер ещё раз.')}
+  }
+  frame()
+ }catch(e){
+  fail(e.name==='NotAllowedError'?'Разреши доступ к камере для Рядка и попробуй снова. Можно также вставить код вручную.':'Не удалось запустить сканер. Проверь доступ к камере и открой Рядок с интернетом.')
+ }
 }

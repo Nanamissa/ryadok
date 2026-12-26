@@ -1,7 +1,7 @@
 const prefix='ryadok8:'+self.registration.scope+':'
-const build=prefix+'5'
+const build=prefix+'6'
 const root=self.registration.scope
-const assets=['index.html','app.js','sync.js','core.js','voice.js','style.css','app.webmanifest','apple-touch-icon.png','icon.svg'].map(name=>new URL(name,root).href)
+const assets=['index.html','app.js','jsQR.js','sync.js','core.js','voice.js','style.css','app.webmanifest','apple-touch-icon.png','icon.svg'].map(name=>new URL(name,root).href)
 self.addEventListener('install',event=>event.waitUntil(caches.open(build).then(cache=>cache.addAll(assets.map(url=>new Request(url,{cache:'reload'}))))))
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
  for(const key of await caches.keys())if(key.startsWith(prefix)&&key!==build)await caches.delete(key)

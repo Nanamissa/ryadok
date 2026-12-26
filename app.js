@@ -44,15 +44,15 @@ function normalize(b){
 function changed(){const before=state.book
  try{if(!valid(book))throw Error('Некорректный план');normalize(book);state.book=copy(book);persist()}
  catch(e){book=copy(before);state.book=before;draw();throw e}
- draw()}
+ draw();sync81.schedule()}
 function badge(){
- $('#sync').textContent=offline?'Готово офлайн':'Локально'
- $('#sync').className=offline?'':'warn'
+ $('#sync').textContent=syncStatus||(offline?'Готово офлайн':'Локально')
+ $('#sync').className=(syncStatus?syncStatus==='Синхронно':offline)?'':'warn'
 }
 function popup(title,html){
  body.innerHTML='<div class="line"><h2>'+esc(title)+'</h2>'+btn('close','×','close')+'</div><div id="problem"></div>'+html
  if(!modal.open)modal.showModal();body.scrollTop=0;modal.scrollTop=0}
-function close(){modal.close();viewer=null;if(gridURL){URL.revokeObjectURL(gridURL);gridURL=null}}
+function close(){if(syncStatus==="Закрой редактор")sync81.schedule();modal.close();viewer=null;if(gridURL){URL.revokeObjectURL(gridURL);gridURL=null}}
 modal.addEventListener('cancel',e=>{e.preventDefault();close()})
 function draw(){
  if(rowToast){clearTimeout(toastID);$('#toast').style.display='none';rowToast=false}
@@ -282,6 +282,15 @@ function mark(t){
  }}
 }
 async function action(a,i){
+ if(a==='sync81'){if(mic)off();return syncPanel()}
+ if(a==='connect81'){sync81.start();return syncPanel()}
+ if(a==='unlink81'){if(!confirm('Сохранить ряды на телефоне и отключить обмен? Для отзыва кода нажми «Отвязать» на ПК.'))return;sync81.stop();localStorage.removeItem('pair81');state.base=null;persist();syncStatus='';badge();return syncPanel()}
+ if(a==='pc81'||a==='phone81'){
+  if(confirm('Заменить прогресс этого изделия на обоих устройствах выбранным вариантом?')){
+   await sync81.choose(choice81,a==='phone81');syncPanel()
+  }
+  return
+ }
  if(a==='install')return installHome()
  if(voiceActions(a))return
  if(['plus','minus','confirm','finish','mic','train'].includes(a)){if(!ready||context?.state!=='running')unlock();wake()}
@@ -324,7 +333,7 @@ async function action(a,i){
  else{let q=parsePlan(raw);if(!confirm(q.Name+' · '+q.Parts.length+' этапов. Добавить в изделия?'))return;add(q)}
  close();changed()})
  if(a==='mic'||a==='train'){if(!canMic)return panel();mutedUntil=0;window.speechSynthesis?.cancel();if(!t)throw Error('Сначала выбери изделие');await toggleMic(a==='train');wake();return}
- if(a==='more')return popup('Рядок 8.0',(!standalone()?btn('install','На экран «Домой»','wide mint'):'')+btn('audio','Голос и сигналы','wide wine')+'<p>'+(offline?'Приложение готово к работе без интернета.':'Для первого запуска нужен интернет. Дождись отметки «Готово офлайн».')+'</p>'+btn('import','Открыть .ryadok или копию','wide mint')+(book?btn('download','Сохранить копию с файлами','wide'):'')+'<small>Изделия хранятся на этом устройстве. Сохрани копию в «Файлы» перед удалением приложения или очисткой данных Safari. Восстановление добавит изделия к текущим.</small>')
+ if(a==='more')return popup('Рядок 8.1',btn('sync81','Синхронизация с ПК','wide mint')+(!standalone()?btn('install','На экран «Домой»','wide mint'):'')+btn('audio','Голос и сигналы','wide wine')+'<p>'+(offline?'Приложение готово к работе без интернета.':'Для первого запуска нужен интернет. Дождись отметки «Готово офлайн».')+'</p>'+btn('import','Открыть .ryadok или копию','wide mint')+(book?btn('download','Сохранить копию с файлами','wide'):'')+'<small>Изделия хранятся на этом устройстве. Сохрани копию в «Файлы» перед удалением приложения или очисткой данных Safari. Восстановление добавит изделия к текущим.</small>')
  if(a==='download')return backup()
  if(a==='doc')return showDoc()
  if(a==='attach')return attach(p)
@@ -333,11 +342,63 @@ async function action(a,i){
  if(a==='nextpage'||a==='prev')return showDoc(viewer.num+(a==='prev'?-1:1))
  if(a==='zoomin'||a==='zoomout'){viewer.scale=Math.min(5,Math.max(1,viewer.scale+(a==='zoomin'?.5:-.5)));return paintGrid()}
 }
-$('#home').dataset.a='list';$('#sync').dataset.a='more'
+$('#home').dataset.a='list';$('#sync').dataset.a='sync81'
 document.addEventListener('click',e=>{let b=e.target.closest('[data-a]');if(!b)return;e.preventDefault();action(b.dataset.a,Number(b.dataset.i)).catch(e=>{if(e.name!=='AbortError')problem(e)})})
 window.addEventListener('storage',e=>{if(e.key==='ryadok8'&&e.newValue){state=JSON.parse(e.newValue);book=copy(state.book);close();draw()}})
 
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&mic)off();wake()})
+import {progress,channel} from './sync.js'
+let syncStatus='',choice81
+const sync81=progress({
+ read:()=>state,
+ status:value=>{syncStatus=value;badge();if($('#connection81')){$('#connection81').textContent=value||'Не подключено';if(choice81!==sync81.issue())syncPanel()}},
+ commit:(next,base,changedRows)=>{
+  if(changedRows&&modal.open&&!viewer&&!$('#connection81'))throw Error("Редактирование")
+  const previous=state,old=book
+  state={...state,book:copy(next),base}
+  try{persist()}catch(e){state=previous;throw e}
+  if(!changedRows)return
+  book=next
+  const [p,t]=current(book),[q,u]=current(old)
+  if(viewer&&p.Selected!==q.Selected)close()
+  draw()
+  if(viewer)paintGrid()
+  if(p.Selected!==q.Selected||t.Row!==u.Row)alertRow(p,p.Selected!==q.Selected)
+ }
+})
+function syncPanel(){
+ const enabled=localStorage.getItem('pair81')
+ choice81=sync81.issue()
+ let html='<div class="ahead" id="connection81">'+esc(syncStatus||'Не подключено')+'</div>'
+ if(enabled&&choice81){
+  const c=choice81
+  const label=s=>esc(c.parts[s.part])+' · провязано '+s.rows[s.part][0]+(s.rows[s.part][1]?' · переход подтверждён':'')+(s.rows[s.part][2]&1?' · завершено':'')
+  const diff=c.phone.rows.map((v,i)=>JSON.stringify(v)===JSON.stringify(c.pc.rows[i])?'':'<p>'+esc(c.parts[i])+' · '+v[0]+' / '+c.pc.rows[i][0]+'</p>').join('')
+  if(diff)html+='<small>Провязано · телефон / ПК</small>'+diff
+  html+='<h3>'+esc(c.name)+'</h3><p>Прогресс различается. Какой вариант оставить для всего изделия?</p>'+btn('phone81','Телефон<br>'+label(c.phone),'wide mint')+btn('pc81','Компьютер<br>'+label(c.pc),'wide rose')+btn('download','Сохранить копию телефона','wide plain')
+ }
+ html+='<p>Обмениваемся рядами и этапами изделий из одной копии. Открой Рядок 8.1 на ПК и телефоне с интернетом. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>'
+ if(!enabled)html+='<p>На ПК нажми «Синхронизация 8.1» → «Включить». Скопируй текст QR-кода камерой iPhone и вставь сюда.</p><form id="pairform"><label>Личный код<input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="22 символа"></label><button class="wide wine">Подключить</button></form>'
+ else html+=btn('connect81','Сверить сейчас','wide mint')+btn('unlink81','Отключить на телефоне','wide plain')
+ popup('Синхронизация с ПК',html+'<small>Через ntfy.sh передаётся зашифрованный прогресс. Сервис видит IP и время обмена. PDF, названия и звук остаются на устройстве. Код даёт доступ к изменению рядов, храни его в тайне.</small>')
+ if(!enabled)$('#pairform').onsubmit=async e=>{
+  e.preventDefault()
+  const key=e.target.elements.key.value.trim()
+  try{
+   await channel(key)
+   localStorage.setItem('pair81',key);state.base={};persist()
+   sync81.start();syncPanel()
+  }catch(err){problem(err)}
+ }
+}
+window.addEventListener('online',()=>sync81.start())
+window.addEventListener('offline',()=>sync81.start())
+window.addEventListener('pagehide',()=>sync81.stop())
+window.addEventListener('pageshow',e=>{if(e.persisted)sync81.start()})
+window.addEventListener('storage',e=>{if(e.key==='pair81')sync81.start()})
+document.addEventListener('visibilitychange',()=>document.hidden?sync81.stop():sync81.start())
+sync81.start()
+
 draw();wake()
 if('serviceWorker' in navigator){
  navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{offline=true;badge()}).catch(()=>notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'))

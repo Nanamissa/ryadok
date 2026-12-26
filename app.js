@@ -333,7 +333,7 @@ async function action(a,i){
  else{let q=parsePlan(raw);if(!confirm(q.Name+' · '+q.Parts.length+' этапов. Добавить в изделия?'))return;add(q)}
  close();changed()})
  if(a==='mic'||a==='train'){if(!canMic)return panel();mutedUntil=0;window.speechSynthesis?.cancel();if(!t)throw Error('Сначала выбери изделие');await toggleMic(a==='train');wake();return}
- if(a==='more')return popup('Рядок 8.1.1',btn('sync81','Синхронизация с ПК','wide mint')+(!standalone()?btn('install','На экран «Домой»','wide mint'):'')+btn('audio','Голос и сигналы','wide wine')+'<p>'+(offline?'Приложение готово к работе без интернета.':'Для первого запуска нужен интернет. Дождись отметки «Готово офлайн».')+'</p>'+btn('import','Открыть .ryadok или копию','wide mint')+(book?btn('download','Сохранить копию с файлами','wide'):'')+'<small>Изделия хранятся на этом устройстве. Сохрани копию в «Файлы» перед удалением приложения или очисткой данных Safari. Восстановление добавит изделия к текущим.</small>')
+ if(a==='more')return popup('Рядок 8.1.2',btn('sync81','Синхронизация с ПК','wide mint')+(!standalone()?btn('install','На экран «Домой»','wide mint'):'')+btn('audio','Голос и сигналы','wide wine')+'<p>'+(offline?'Приложение готово к работе без интернета.':'Для первого запуска нужен интернет. Дождись отметки «Готово офлайн».')+'</p>'+btn('import','Открыть .ryadok или копию','wide mint')+(book?btn('download','Сохранить копию с файлами','wide'):'')+'<small>Изделия хранятся на этом устройстве. Сохрани копию в «Файлы» перед удалением приложения или очисткой данных Safari. Восстановление добавит изделия к текущим.</small>')
  if(a==='download')return backup()
  if(a==='doc')return showDoc()
  if(a==='attach')return attach(p)
@@ -380,7 +380,7 @@ function syncPanel(){
  html+='<p>Обмениваемся рядами и этапами изделий из одной копии. Открой Рядок 8.1 на ПК и телефоне с интернетом. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>'
  if(!enabled)html+='<p>На ПК нажми «Синхронизация 8.1» → «Включить». Скопируй текст QR-кода камерой iPhone и вставь сюда.</p><form id="pairform"><label>Личный код<input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="22 символа"></label><button class="wide wine">Подключить</button></form>'
  else html+=btn('connect81','Сверить сейчас','wide mint')+btn('unlink81','Отключить на телефоне','wide plain')
- popup('Синхронизация с ПК',html+'<small>Через публичный тестовый сервер shiftr.io передаётся зашифрованный прогресс. Сервис видит IP и время обмена. PDF, названия и звук остаются на устройстве. Код даёт доступ к изменению рядов, храни его в тайне.</small>')
+ popup('Синхронизация с ПК',html+'<small>Через публичные тестовые серверы EMQX и shiftr.io передаётся зашифрованный прогресс. Сервисы видят IP и время обмена. PDF, названия и звук остаются на устройстве. Код даёт доступ к изменению рядов, храни его в тайне.</small>')
  if(!enabled)$('#pairform').onsubmit=async e=>{
   e.preventDefault()
   const key=e.target.elements.key.value.trim()

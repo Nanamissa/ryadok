@@ -49,8 +49,8 @@ const frame=(type,data)=>{
  do{const digit=size%128;size=Math.floor(size/128);header.push(digit+(size?128:0))}while(size)
  return new Uint8Array([...header,...data])
 }
-export function transport(topic,opened,receive,down){
- const socket=new WebSocket('wss://public.cloud.shiftr.io/','mqtt')
+export function transport(topic,opened,receive,down,alt=false){
+ const socket=new WebSocket(alt?'wss://public.cloud.shiftr.io/':'wss://broker.emqx.io:8084/mqtt','mqtt')
  socket.binaryType='arraybuffer'
  let pending=new Uint8Array(),closed=false,ready=false,last=Date.now()
  const send=(type,data)=>socket.send(frame(type,data))
@@ -61,7 +61,7 @@ export function transport(topic,opened,receive,down){
   if(ready&&socket.readyState===1)send(192,[])
  },20000)
  socket.onclose=fail
- socket.onopen=()=>send(16,[...field('MQTT'),4,194,0,60,...field(id().replaceAll('-','').slice(0,22)),...field('public'),...field('public')])
+ socket.onopen=()=>send(16,[...field('MQTT'),4,alt?194:2,0,60,...field(id().replaceAll('-','').slice(0,22)),...(alt?[...field('public'),...field('public')]:[])])
  socket.onmessage=e=>{
   if(closed)return
   try{
@@ -97,16 +97,18 @@ export function transport(topic,opened,receive,down){
 }
 export function progress({read,commit,status}){
  let wire,ws,session,remote,seen=0,epoch=0,queued,backoff,timeout,echo
+ let alternative=false,attempt=0,probe
  let conflicts=[],sent={},chain=Promise.resolve(),waiting=false
  const active=()=>!document.hidden&&navigator.onLine!==false
  function stop(){
-  epoch++;clearTimeout(queued);clearTimeout(backoff);clearTimeout(timeout);clearTimeout(echo)
+  epoch++;clearTimeout(probe);clearTimeout(queued);clearTimeout(backoff);clearTimeout(timeout);clearTimeout(echo)
   if(ws)ws.close()
   ws=wire=remote=null;conflicts=[];sent={};timeout=null;waiting=false
  }
  function retry(reason='Нет связи · сохранено здесь'){
   stop();status(reason)
-  if(active())backoff=setTimeout(start,30000)
+  alternative=!alternative
+  if(active())backoff=setTimeout(start,++attempt%2?1000:30000)
  }
  async function publish(data){
   const n=epoch
@@ -171,22 +173,23 @@ export function progress({read,commit,status}){
   if(!code){status('');return}
   if(!active()){status('Сохранено здесь');return}
   const n=epoch
-  status('Подключаюсь…')
+  status(alternative?'Подключаюсь · shiftr.io':'Подключаюсь · EMQX')
   try{
    const c=await channel(code)
    if(n!==epoch)return
    wire=c
-   ws=transport(c.topic,()=>{if(n===epoch)hello()},async text=>{
+   probe=setTimeout(()=>{if(n===epoch)retry('Сервер не ответил')},16000)
+   ws=transport(c.topic,()=>{if(n===epoch){clearTimeout(probe);hello()}},async text=>{
     if(n!==epoch)return
     try{
      const m=await c.open(text)
      if(n!==epoch)return
-     if(m.kind==='hello'&&m.session===session&&waiting){clearTimeout(echo);status('Жду ПК');return}
+     if(m.kind==='hello'&&m.session===session&&waiting){clearTimeout(echo);status(alternative?'Жду ПК · shiftr.io':'Жду ПК · EMQX');return}
      if(m.kind==='ready')return hello()
      if(m.kind!=='state'||m.session!==session||!m.items||!Number.isSafeInteger(m.seq)||m.seq<=seen||!m.rev)return
-     clearTimeout(echo);clearTimeout(timeout);timeout=null;waiting=false;seen=m.seq;remote=m;run()
+     attempt=0;clearTimeout(echo);clearTimeout(timeout);timeout=null;waiting=false;seen=m.seq;remote=m;run()
     }catch{}
-   },()=>{if(n===epoch)retry()})
+   },()=>{if(n===epoch)retry(alternative?'Нет связи · shiftr.io':'Нет связи · EMQX')},alternative)
   }catch{if(n===epoch)retry()}
  }
  async function choose(issue,mine){

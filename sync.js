@@ -48,22 +48,22 @@ export function progress({read,commit,status}){
  const active=()=>!document.hidden&&navigator.onLine!==false
  function stop(){
   epoch++;clearTimeout(queued);clearTimeout(backoff);clearTimeout(timeout);clearInterval(watchdog)
-  if(ws){ws.onclose=null;ws.close()}
+  if(ws){ws.onclose=null;ws.onerror=null;ws.close()}
   ws=wire=remote=null;conflicts=[];sent={};timeout=null;waiting=false
  }
- function retry(){
-  stop();status('Нет связи · сохранено здесь')
+ function retry(reason='Нет связи · сохранено здесь'){
+  stop();status(reason)
   if(active())backoff=setTimeout(start,30000)
  }
  async function publish(data){
   const n=epoch
   try{
-   const url='https://ntfy.sh/'+wire.topic
+   const url='https://ntfy.sh/'+wire.topic+'?cache=no&firebase=no'
    const body=await wire.seal(data)
    if(n!==epoch)return
-   const r=await fetch(url,{method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',headers:{'X-Cache':'no','X-Firebase':'no'},body,signal:AbortSignal.timeout(12000)})
-   if(n===epoch&&!r.ok)retry()
-  }catch(e){if(n===epoch){if(e.message==='Слишком много этапов')status(e.message);else retry()}}
+   const r=await fetch(url,{method:'POST',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',body,signal:AbortSignal.timeout(20000)})
+   if(n===epoch&&!r.ok)retry(r.status===429?'Лимит обмена · сохранено здесь':'Отправка · HTTP '+r.status)
+  }catch(e){if(n===epoch){if(e.message==='Слишком много этапов')status(e.message);else retry('Не удалось отправить · сохранено здесь')}}
  }
  function hello(){
   session=id();seen=0;remote=null;sent={};clearTimeout(timeout);timeout=null;waiting=true
@@ -105,7 +105,7 @@ export function progress({read,commit,status}){
    conflicts=issues
    if(Object.keys(out).length){
     sent=out;remote=null;status('Отправляю…')
-    clearTimeout(timeout);timeout=setTimeout(()=>{timeout=null;hello()},18000)
+    clearTimeout(timeout);timeout=setTimeout(()=>{timeout=null;hello()},24000)
     await publish({kind:'put',rev:m.rev,session,items:out})
    }else{
     sent={};status(issues.length?'Выбери прогресс':skipped?'Разные этапы':!shared?'Нет общих изделий':shared<book.Projects.length?'Часть синхронна':'Синхронно')
@@ -113,7 +113,7 @@ export function progress({read,commit,status}){
   }).catch(e=>{if(n===epoch)status(e.message==='Редактирование'?'Закрой редактор':'Проверь копии')})
   return chain
  }
- async function start(){
+ async function start(useStream=false){
   stop()
   const code=localStorage.getItem('pair81')
   if(!code){status('');return}
@@ -124,10 +124,19 @@ export function progress({read,commit,status}){
    const c=await channel(code)
    if(n!==epoch)return
    wire=c
-   ws=new WebSocket('wss://ntfy.sh/'+c.topic+'/ws')
+   if(useStream){
+    status('Подключаюсь по HTTPS…')
+    ws=new EventSource('https://ntfy.sh/'+c.topic+'/sse')
+    ws.addEventListener('open',e=>{if(n===epoch&&e.data)hello()})
+    ws.addEventListener('keepalive',()=>{if(n===epoch)lastTime=Date.now()})
+    ws.onerror=()=>{if(n===epoch)retry('Сервис недоступен · сохранено здесь')}
+   }else{
+    ws=new WebSocket('wss://ntfy.sh/'+c.topic+'/ws')
+    ws.onclose=()=>{if(n===epoch)start(true)}
+   }
    lastTime=Date.now()
-   watchdog=setInterval(()=>{if(Date.now()-lastTime>90000)retry()},15000)
-   ws.onclose=()=>{if(n===epoch)retry()}
+   watchdog=setInterval(()=>{if(Date.now()-lastTime>90000){if(useStream)retry();else start(true)}},15000)
+
    ws.onmessage=async e=>{
     if(n!==epoch)return
     lastTime=Date.now()
@@ -142,7 +151,7 @@ export function progress({read,commit,status}){
      clearTimeout(timeout);timeout=null;waiting=false;seen=m.seq;remote=m;run()
     }catch{}
    }
-  }catch{if(n===epoch)retry()}
+  }catch{if(n===epoch){if(useStream)retry();else start(true)}}
  }
  async function choose(issue,mine){
   const src=read(),p=src.book.Projects.find(q=>q.SyncId===issue.key)

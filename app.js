@@ -92,6 +92,7 @@ function pausePacing(){
 }
 
 const chartSpeech=line=>line && (wholeRow?rowSummary(line,true).text:line.speech);
+import { conversion } from './conversion.js';
 import { events, id, part, project, current, valid, ended, row, stats, next, done, step, trackRow, adjust, parsePlan, finishChoice, finish } from './core.js';
 import { listen, stop } from './voice.js';
 import { recovery, readLocal, writeLocal, readUpdate, saveState, attachmentKeys, removeUnused, normalize, upload, load } from './storage.js';
@@ -220,7 +221,7 @@ function draw() {
   $('#navigation').className = p ? '' : 'empty';
   if (mic && p?.SyncId !== micProject) return off();
   if (!p) {
-    $('#content').innerHTML = '<div class="card intro"><svg class="art" viewBox="0 0 240 175" fill="none"><ellipse cx="118" cy="155" rx="86" ry="9" fill="#eedede"/><g stroke="#90613f" stroke-width="5"><path d="M37 18L185 139M200 12L55 138"/><circle cx="36" cy="17" r="6" fill="#efb47d"/><circle cx="201" cy="12" r="6" fill="#efb47d"/></g><circle cx="114" cy="95" r="61" fill="#b94866"/><g stroke="#ffb5b4" stroke-width="4">' + [0, 1, 2, 3, 4].map(i => '<path d="M' + (63 + i * 10) + ' ' + (64 - i * 6) + ' Q ' + (119 + i * 10) + ' ' + (70 - i * 6) + ' ' + (151 + i * 6) + ' ' + (138 - i * 12) + '"/>').join('') + '<path d="M56 82Q107 91 135 151M56 96Q96 105 117 154M61 112Q83 122 95 150M124 155C168 125 202 175 219 141S174 127 203 154" /></g></svg><h1>Что вяжем?</h1><p>Начни с пустого счётчика или загрузи план вязания.</p>' + btn('new', 'Создать изделие', 'wide wine') + btn('import', 'Открыть план .ryadok', 'wide mint') + '<small>Если план в ZIP, сначала распакуй архив в приложении «Файлы».</small></div>';
+    $('#content').innerHTML = '<div class="card intro"><svg class="art" viewBox="0 0 240 175" fill="none"><ellipse cx="118" cy="155" rx="86" ry="9" fill="#eedede"/><g stroke="#90613f" stroke-width="5"><path d="M37 18L185 139M200 12L55 138"/><circle cx="36" cy="17" r="6" fill="#efb47d"/><circle cx="201" cy="12" r="6" fill="#efb47d"/></g><circle cx="114" cy="95" r="61" fill="#b94866"/><g stroke="#ffb5b4" stroke-width="4">' + [0, 1, 2, 3, 4].map(i => '<path d="M' + (63 + i * 10) + ' ' + (64 - i * 6) + ' Q ' + (119 + i * 10) + ' ' + (70 - i * 6) + ' ' + (151 + i * 6) + ' ' + (138 - i * 12) + '"/>').join('') + '<path d="M56 82Q107 91 135 151M56 96Q96 105 117 154M61 112Q83 122 95 150M124 155C168 125 202 175 219 141S174 127 203 154" /></g></svg><h1>Что вяжем?</h1><p>Начни с пустого счётчика или загрузи план вязания.</p>' + btn('new', 'Создать изделие', 'wide wine') + btn('import', 'Открыть план .ryadok', 'wide mint') + conversionButton() + '<small>Если план в ZIP, сначала распакуй архив в приложении «Файлы».</small></div>';
     return;
   }
   let {
@@ -686,7 +687,16 @@ async function showDoc(index) {
   }
   paintGrid(book, viewer, body);
 }
+function conversionButton() {
+  return (navigator.userAgentData?.mobile || /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent) || matchMedia('(pointer: coarse) and (max-width: 700px)').matches)
+    ? btn('convert', 'План из PDF через ChatGPT', 'wide plain') : '';
+}
 async function action(a, i) {
+  if (a === 'convert') return conversion(popup, plan => {
+    add(plan);
+    changed();
+    close();
+  });
   if (a==='vault') return vaultPanel();
   if (a==='vaultOff') {
     if (vaultBusy) throw Error('Дождись завершения обмена');
@@ -800,7 +810,7 @@ async function action(a, i) {
   }
   if (a === 'close') return close();
   if (a === 'list' && mic) off();
-  if (a === 'list') return popup('Изделия', (book?.Projects || []).map((q, j) => btn('pick', esc(q.Name) + '<small>' + esc(q.Parts[q.Selected].Name) + ' · ряд ' + row(q.Parts[q.Selected]) + '</small>', 'entry wide ' + (q === p ? 'active' : ''), j)).join('') + btn('new', '+ Новое изделие', 'wide wine') + btn('import', 'Открыть план или копию', 'wide mint'));
+  if (a === 'list') return popup('Изделия', (book?.Projects || []).map((q, j) => btn('pick', esc(q.Name) + '<small>' + esc(q.Parts[q.Selected].Name) + ' · ряд ' + row(q.Parts[q.Selected]) + '</small>', 'entry wide ' + (q === p ? 'active' : ''), j)).join('') + btn('new', '+ Новое изделие', 'wide wine') + btn('import', 'Открыть план или копию', 'wide mint') + conversionButton());
   if (a === 'terms') return popup('Сокращения', '<p>ЛС · лицевая сторона<br>ИС · изнаночная сторона<br>лиц. · лицевая петля<br>изн. · изнаночная петля<br>п. · петля<br>р. · ряд<br>ДП · двойная петля в укороченном ряду<br>лпз · провязать лицевой за переднюю и заднюю стенки одной петли<br>П1Л / П1П · прибавка с наклоном влево / вправо</p>' + btn('doc', 'Открыть описание', 'wide mint'));
   if (a === 'new') return form('Новое изделие', [['Название', ''], ['Первая деталь', 'Корпус']], (name, d) => add(project(name, d)));
   if (a === 'pick') {
@@ -921,7 +931,7 @@ async function action(a, i) {
       btn('daily','Автокопии за неделю','wide plain') +
       btn('import', 'Восстановить из копии', 'wide mint') +
       '<small>Изделия из копии добавятся к текущим. Перед удалением приложения сохрани копию на устройстве.</small>' +
-      '<p class="sub">Рядок 8.6.5 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
+      '<p class="sub">Рядок 8.6.6 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
   }
   if (a === 'download') return backup();
   if (a === 'doc') return showDoc();
@@ -1273,7 +1283,7 @@ draw();
 wake();
 if (recovery.length) notify(recovery.join(' '));
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?release=8.6.5').then(() => navigator.serviceWorker.ready).then(() => {
+  navigator.serviceWorker.register('./sw.js?release=8.6.6').then(() => navigator.serviceWorker.ready).then(() => {
     offline = true;
     badge();
   }).catch(() => notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'));

@@ -1,4 +1,4 @@
-import { events, id, part, project, current, valid, ended, row, stats, next, done, step, adjust, parsePlan, finishChoice, finish } from './core.js';
+import { events, id, part, project, current, valid, ended, row, stats, next, done, step, trackRow, adjust, parsePlan, finishChoice, finish } from './core.js';
 import { listen, stop } from './voice.js';
 import { recovery, readLocal, writeLocal, readUpdate, saveState, attachmentKeys, removeUnused, normalize, upload, load } from './storage.js';
 import { $, esc, btn } from './ui.js';
@@ -639,17 +639,21 @@ async function action(a, i) {
     return;
   }
   if (a === 'edit') return form('Указать ряд', [['Какой ряд сейчас вяжешь?', Math.max(1, row(t)), 'number', 1, t.Goal || 999999]], v => {
+    const prevRow=t.Row;
     t.Row = v - 1;
+    trackRow(p,p.Selected,prevRow,false);
     t.Accepted = 0;
     t.Finished = false;
     adjust(p);
   });
   if (['minus', 'plus', 'confirm'].includes(a)) {
+    const prevPart=p.Selected, prevRow=t.Row;
     if (!step(p, {
       minus: -1,
       plus: 1,
       confirm: 2
     }[a])) return;
+    trackRow(p,prevPart,prevRow,a==='plus');
     window.speechSynthesis?.cancel();
     changed();
     if (p.Parts[p.Selected] !== t) {
@@ -731,7 +735,7 @@ async function action(a, i) {
       btn('daily','Автокопии за неделю','wide plain') +
       btn('import', 'Восстановить из копии', 'wide mint') +
       '<small>Изделия из копии добавятся к текущим. Перед удалением приложения сохрани копию на устройстве.</small>' +
-      '<p class="sub">Рядок 8.5.2 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
+      '<p class="sub">Рядок 8.5.3 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
   }
   if (a === 'download') return backup();
   if (a === 'doc') return showDoc();
@@ -1063,7 +1067,7 @@ draw();
 wake();
 if (recovery.length) notify(recovery.join(' '));
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?release=8.5.2').then(() => navigator.serviceWorker.ready).then(() => {
+  navigator.serviceWorker.register('./sw.js?release=8.5.3').then(() => navigator.serviceWorker.ready).then(() => {
     offline = true;
     badge();
   }).catch(() => notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'));

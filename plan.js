@@ -1,4 +1,4 @@
-import { stats, ended } from './model.js';
+import { stats, ended, id } from './model.js';
 import { legacy, legacyRule, legacySkip } from './tonight.js';
 function allowed(t, r) {
   return t.Row > 0 && t.Row >= (r?.MinRows || 0) && (!r?.FinishOn || t.Row % 2 === (r.FinishOn === 'odd' ? 1 : 0));
@@ -34,6 +34,21 @@ export function finish(p, skip = false) {
     p.Parts[p.Selected].ReturnToPrevious = false;
   }
 }
+export function trackRow(p, oldPart, oldRow, increment) {
+  const part=p.Selected, row=p.Parts[part].Row;
+  if (part===oldPart && oldRow===row) return;
+  const token=()=>id().replaceAll('-', '');
+  if (!increment || part!==oldPart || row!==oldRow+1) {
+    p.RowTrail=[part,row,token()].join(':');
+    return;
+  }
+  const trail=(p.RowTrail ?? '').split(':');
+  if (trail.length<3 || +trail[0]!==part || +trail[1]!==oldRow-trail.length+3)
+    p.RowTrail=[part,oldRow,p.RowTrail==null?'start':token()].join(':');
+  else if (trail.length>=67) p.RowTrail=[part,oldRow,trail.at(-1)].join(':');
+  p.RowTrail+=':'+token();
+}
+
 export function step(p, delta) {
   if (![-1, 1, 2].includes(delta)) return false;
   const t = p.Parts[p.Selected],

@@ -39,10 +39,12 @@ export function match(x, refs) {
   const scores = words.map((_, i) => {
     const [a, b] = refs.slice(i * 3, i * 3 + 3).map(y => dist(x, y)).sort((a, b) => a - b);
     return {
-      score: (a + b) / 2,
+      nearest: a,
+      score: .7*a + .3*b,
       action: actions[i]
     };
   }).sort((a, b) => a.score - b.score);
+  if (scores[0].action === -1 && scores.slice(1).some(s => s.nearest - scores[0].score < .065)) return 0;
   return scores[0].score < (scores[0].action === 1 ? .40 : .36) && scores[1].score - scores[0].score > .06 ? scores[0].action : 0;
 }
 export async function listen(train, step, display, blocked = () => false, fail = stop) {
@@ -58,6 +60,12 @@ export async function listen(train, step, display, blocked = () => false, fail =
     lastCommand = 0;
   function phrase(x, t) {
     if (refs.length < 9) {
+      const count = refs.length % 3;
+      if (count && refs.slice(-count).every(y => dist(x,y) > .49 ||
+          Math.max(x.length,y.length) > 2.2*Math.min(x.length,y.length))) {
+        if (count === 1) refs.pop();
+        return display('Образцы разные · повтори «'+words[Math.floor(refs.length/3)]+'» обычным голосом');
+      }
       refs.push(x);
       if (refs.length < 9) return ask();
       try {

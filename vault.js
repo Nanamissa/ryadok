@@ -1,6 +1,6 @@
 import {channel, digest} from './transport.js';
 import {capture, apply} from './sync.js';
-import {valid, uuid} from './core.js';
+import {valid, uuid, stats, adjust} from './core.js';
 
 export function settings(address, token) {
   const url = new URL(address);
@@ -32,15 +32,17 @@ export async function exchange(config, code, name, value, tag) {
 // Replacing it does not depend on receiving previous updates in order.
 export async function makeDelta(base, value, origin) {
   if (base.book.Projects.length!==value.book.Projects.length) return null;
-  const items={};
+  const items={}, trails={};
   for (const p of value.book.Projects) {
     const original=base.book.Projects.find(q=>q.SyncId===p.SyncId);
     if (!original) return null;
     const before=await capture(original), after=await capture(p);
     if (before.plan!==after.plan) return null;
+    if ((original.RowTrail??null)!==(p.RowTrail??null)) trails[p.SyncId]=p.RowTrail??null;
     if (JSON.stringify(before)!==JSON.stringify(after)) items[p.SyncId]=after;
   }
-  return {id:'progress',origin,items,tone:value.tone,notices:value.notices};
+
+  return {id:'progress',origin,items,trails,tone:value.tone,notices:value.notices};
 }
 
 export async function expandDelta(base, delta, origin) {
@@ -51,6 +53,8 @@ export async function expandDelta(base, delta, origin) {
     if (!p || (await capture(p)).plan!==snapshot.plan) throw Error('План изменён');
     apply(p,snapshot);
   }
+  for (const p of next.book.Projects) if (delta.trails && Object.hasOwn(delta.trails,p.SyncId))
+    p.RowTrail=delta.trails[p.SyncId];
   next.tone=delta.tone;
   next.notices=delta.notices;
   return next;
@@ -109,7 +113,7 @@ export function stateClient(config,code) {
 }
 
 function clean(p) {
-  return {Name:p.Name, SyncId:p.SyncId, Selected:p.Selected, Pages:[], LastPage:1,
+  return {Name:p.Name, SyncId:p.SyncId, RowTrail:p.RowTrail??null, Selected:p.Selected, Pages:[], LastPage:1,
     Upgraded:p.Upgraded, Parts:p.Parts.map(({Grid,OtherGrids,...part})=>part)};
 }
 function withLocalFiles(p,old) {
@@ -126,6 +130,27 @@ function withLocalFiles(p,old) {
   }
   return next;
 }
+// Merge independent clicks only within one uninterrupted run of simple increments.
+export async function combineRows(p,q) {
+  if (typeof p?.RowTrail!=='string' || typeof q?.RowTrail!=='string' || p.Selected!==q.Selected || p.RowTrail===q.RowTrail) return;
+  const i=p.Selected, a=p.RowTrail.split(':'), b=q.RowTrail.split(':');
+  if (a.slice(0,3).join(':')!==b.slice(0,3).join(':') || +a[0]!==i ||
+      [a,b].some((v,j)=>v.length<4 || v.length>67 || +v[1]+v.length-3!==[p,q][j].Parts[i].Row ||
+        v.slice(3).some(k=>!/^[0-9a-f]{32}$/.test(k)))) return;
+  const left=await capture(p), right=await capture(q);
+  left.rows[i][0]=right.rows[i][0]=0;
+  if (JSON.stringify(left)!==JSON.stringify(right)) return;
+  const ids=[...new Set([...b.slice(3),...a.slice(3)])];
+  if (ids.length>64) return;
+  const out=structuredClone(p), t=out.Parts[i], target=+a[1]+ids.length;
+  if (target<Math.max(t.Row,q.Parts[i].Row) || t.Finished || t.Accepted || target>=(t.Goal||999999)) return;
+  for (t.Row=Math.min(t.Row,q.Parts[i].Row);t.Row<target;t.Row++) if (stats(t).pause) return;
+  out.RowTrail=ids.length===b.length-3?q.RowTrail:ids.length===a.length-3?p.RowTrail:
+    [...a.slice(0,3),...ids].join(':');
+  adjust(out);
+  return out;
+}
+
 export async function mergeVault(book,prefs,remote,base,choose) {
   if (remote && (!valid(remote.book) || typeof remote.tone!=='boolean' || typeof remote.notices!=='boolean'))
     throw Error('Повреждённая копия');
@@ -146,13 +171,24 @@ export async function mergeVault(book,prefs,remote,base,choose) {
     if (!uuid(p.SyncId) || projects.has(p.SyncId)) throw Error('Проверь идентификаторы изделий');
     projects.set(p.SyncId,p);
   }
-  const version=async p=>p && digest(new TextEncoder().encode(JSON.stringify(await capture(p))));
+  const version=async p=>p && digest(new TextEncoder().encode(JSON.stringify(await capture(p))+(p.RowTrail||'')));
   for (const [i,p] of next.Projects.entries()) {
     const q=projects.get(p.SyncId);
+    const local=await version(p), cloud=await version(q);
+    const last=base[p.SyncId];
+    const merged=last && local!==last && cloud!==last && await combineRows(p,q);
+    if (merged) {
+      next.Projects[i]=merged;
+      const v=versions[p.SyncId]=await version(merged);
+      pull ||= v!==local;
+      push ||= v!==cloud;
+      projects.delete(p.SyncId);
+      continue;
+    }
     const iRow=q ? p.Parts.findIndex((t,j)=>t.Row>q.Parts[j]?.Row) : -1;
     const label=iRow<0 ? p.Name : p.Name+' · '+p.Parts[iRow].Name+
       ' · провязано на телефоне '+p.Parts[iRow].Row+', в облаке '+q.Parts[iRow].Row;
-    if (take(p.SyncId,label,await version(p),await version(q),iRow>=0)) next.Projects[i]=withLocalFiles(q,p);
+    if (take(p.SyncId,label,local,cloud,iRow>=0)) next.Projects[i]=withLocalFiles(q,p);
     projects.delete(p.SyncId);
   }
   for (const p of projects.values()) {

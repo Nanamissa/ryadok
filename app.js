@@ -413,7 +413,7 @@ document.addEventListener('pointerdown', () => {
 });
 function panel() {
   const option = (k, label, available = true) => '<label class="opt">' + label + '<input type="checkbox" data-pref="' + k + '" ' + (prefs[k] && available ? 'checked ' : '') + (available ? '' : 'disabled') + '></label>';
-  popup('Голос, звук и экран', '<p class="sub">Сигналы работают при открытой странице. После открытия нажми «Проверить звук».</p>' + option('tone', 'Звуковой сигнал') + option('say', 'Озвучивать по-русски', !!window.speechSynthesis) + btn('test', 'Проверить звук', 'wide wine') + '<h3>О чём предупредить</h3>' + option('inc', 'Прибавки и повторы') + option('tech', 'Смена этапа или техники') + option('early', 'Предупреждать за ряд до смены') + '<h3>Микрофон Рядка</h3>' + (canMic ? '<p>«Мяу» — ряд готов. «Минус ряд» — назад. «Дальше» — подтвердить переход. При первом запуске повтори каждую фразу трижды с паузами.</p><p>Звук обрабатывается на телефоне. Сохраняются только числовые образцы для сравнения. При сворачивании микрофон выключается.</p>' + btn('mic', mic ? 'Отключить микрофон' : 'Включить микрофон', 'wide green') + btn('train', 'Записать команды заново', 'wide mint') + btn('forgetVoice', 'Сбросить обучение', 'wide plain') : '<p>Для микрофона открой приложение по защищённому адресу HTTPS и разреши доступ к микрофону.</p>') + option('awake', 'Не гасить экран', !!navigator.wakeLock) + '<small id="awakeState"></small>' + btn('close', 'Готово', 'wide green'));
+  popup('Голос, звук и экран', '<p class="sub">Сигналы работают при открытой странице. После открытия нажми «Проверить звук».</p>' + option('tone', 'Звуковой сигнал') + option('say', 'Озвучивать по-русски', !!window.speechSynthesis) + btn('test', 'Проверить звук', 'wide wine') + '<h3>О чём предупредить</h3>' + option('inc', 'Прибавки и повторы') + option('tech', 'Смена этапа или техники') + option('early', 'Предупреждать за ряд до смены') + '<h3>Микрофон Рядка</h3>' + (canMic ? '<p>«Мяу» или «плюс ряд» — ряд готов. «Минус ряд» — назад. «Дальше» — подтвердить переход. При первом запуске повтори каждую фразу трижды с паузами.</p><p>Звук обрабатывается на телефоне. Сохраняются только числовые образцы для сравнения. При сворачивании микрофон выключается.</p>' + btn('mic', mic ? 'Отключить микрофон' : 'Включить микрофон', 'wide green') + btn('trainPlus', 'Записать «плюс ряд»', 'wide mint') + btn('train', 'Записать команды заново', 'wide mint') + btn('forgetVoice', 'Сбросить обучение', 'wide plain') : '<p>Для микрофона открой приложение по защищённому адресу HTTPS и разреши доступ к микрофону.</p>') + option('awake', 'Не гасить экран', !!navigator.wakeLock) + '<small id="awakeState"></small>' + btn('close', 'Готово', 'wide green'));
   screenStatus();
 }
 document.addEventListener('change', e => {
@@ -610,7 +610,7 @@ async function action(a, i) {
   }
   if (a === 'install') return installHome();
   if (voiceActions(a)) return;
-  if (['plus', 'minus', 'confirm', 'finish', 'mic', 'train'].includes(a)) {
+  if (['plus', 'minus', 'confirm', 'finish', 'mic', 'train', 'trainPlus'].includes(a)) {
     if (!ready || context?.state !== 'running') unlock();
     wake();
   }
@@ -716,12 +716,12 @@ async function action(a, i) {
     close();
     changed();
   });
-  if (a === 'mic' || a === 'train') {
+  if (a === 'mic' || a === 'train' || a === 'trainPlus') {
     if (!canMic) return panel();
     mutedUntil = 0;
     window.speechSynthesis?.cancel();
     if (!t) throw Error('Сначала выбери изделие');
-    await toggleMic(a === 'train');
+    await toggleMic(a === 'trainPlus' ? 'plus' : a === 'train');
     wake();
     return;
   }
@@ -735,7 +735,7 @@ async function action(a, i) {
       btn('daily','Автокопии за неделю','wide plain') +
       btn('import', 'Восстановить из копии', 'wide mint') +
       '<small>Изделия из копии добавятся к текущим. Перед удалением приложения сохрани копию на устройстве.</small>' +
-      '<p class="sub">Рядок 8.5.3 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
+      '<p class="sub">Рядок 8.5.4 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
   }
   if (a === 'download') return backup();
   if (a === 'doc') return showDoc();
@@ -1067,7 +1067,7 @@ draw();
 wake();
 if (recovery.length) notify(recovery.join(' '));
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?release=8.5.3').then(() => navigator.serviceWorker.ready).then(() => {
+  navigator.serviceWorker.register('./sw.js?release=8.5.4').then(() => navigator.serviceWorker.ready).then(() => {
     offline = true;
     badge();
   }).catch(() => notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'));

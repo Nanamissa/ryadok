@@ -1,5 +1,5 @@
-const words = ['мяу', 'минус ряд', 'дальше'],
-  actions = [1, -1, 2];
+const words = ['мяу', 'минус ряд', 'дальше', 'плюс ряд'],
+  actions = [1, -1, 2, 1];
 let generation = 0,
   ctx,
   stream,
@@ -35,31 +35,54 @@ function dist(x, y) {
   }
   return (a[y.length] + Math.abs(x.length - y.length) * .16) / Math.max(x.length, y.length);
 }
-export function match(x, refs) {
-  const scores = words.map((_, i) => {
+function directionScore(x, samples) {
+  const first=v=>v.slice(0,Math.ceil(v.length/2));
+  const [a,b]=samples.map(y=>.45*dist(x,y)+.55*dist(first(x),first(y))+
+    .22*Math.min(.35,Math.abs(x.length-y.length)/Math.max(x.length,y.length))).sort((a,b)=>a-b);
+  return a+.2*Math.min(.10,b-a);
+}
+function recognize(x, refs) {
+  const scores = words.slice(0,refs.length/3).map((_, i) => {
     const [a, b] = refs.slice(i * 3, i * 3 + 3).map(y => dist(x, y)).sort((a, b) => a - b);
     return {
-      nearest: a,
+      word: words[i], nearest: a,
       score: .7*a + .3*b,
       action: actions[i]
     };
-  }).sort((a, b) => a.score - b.score);
+  });
+  if (scores.length===4) {
+    const [meow,minus,next,plus]=scores;
+    const best=Math.min(plus.score,minus.score);
+    if (best<.36 && Math.abs(plus.score-minus.score)<.14 && Math.min(meow.score,next.score)-best>.08) {
+      const up=directionScore(x,refs.slice(9)), down=directionScore(x,refs.slice(3,6));
+      if (up<.38 && down-up>=.03 && plus.score<.40) return plus;
+      if (down<.34 && up-down>=.055 && minus.score<.36) return minus;
+      return null;
+    }
+    scores.splice(plus.score<meow.score?0:3,1);
+  }
+  scores.sort((a,b)=>a.score-b.score);
   if (scores[0].action === -1 && scores.slice(1).some(s => s.nearest - scores[0].score < .065)) return 0;
-  return scores[0].score < (scores[0].action === 1 ? .40 : .36) && scores[1].score - scores[0].score > .06 ? scores[0].action : 0;
+  return scores[0].score < (scores[0].action === 1 ? .40 : .36) && scores[1].score - scores[0].score > .06 ? scores[0] : null;
+}
+export function match(x,refs) {
+  return recognize(x,refs)?.action || 0;
 }
 export async function listen(train, step, display, blocked = () => false, fail = stop) {
   stop();
   const run = generation;
   let refs = [];
-  if (!train) try {
+  if (train!==true) try {
     refs = JSON.parse(localStorage.getItem('sounds8') || '[]');
   } catch {}
-  if (!Array.isArray(refs) || refs.length !== 9) refs = [];
+  if (!Array.isArray(refs) || ![9,12].includes(refs.length)) refs = [];
+  if (train==='plus') refs=refs.slice(0,9);
+  const target=!train && refs.length===9 ? 9 : 12;
   const ask = () => display('Скажи «' + words[Math.floor(refs.length / 3)] + '» · ' + (refs.length % 3 + 1) + ' из 3');
   let lastAction = -Infinity,
     lastCommand = 0;
   function phrase(x, t) {
-    if (refs.length < 9) {
+    if (refs.length < target) {
       const count = refs.length % 3;
       if (count && refs.slice(-count).every(y => dist(x,y) > .49 ||
           Math.max(x.length,y.length) > 2.2*Math.min(x.length,y.length))) {
@@ -67,7 +90,7 @@ export async function listen(train, step, display, blocked = () => false, fail =
         return display('Образцы разные · повтори «'+words[Math.floor(refs.length/3)]+'» обычным голосом');
       }
       refs.push(x);
-      if (refs.length < 9) return ask();
+      if (refs.length < target) return ask();
       try {
         localStorage.setItem('sounds8', JSON.stringify(refs));
       } catch {
@@ -77,12 +100,12 @@ export async function listen(train, step, display, blocked = () => false, fail =
       display('Обучено · слушаю');
       return;
     }
-    const command = match(x, refs);
+    const result = recognize(x,refs), command=result?.action;
     if (!command) return display('Не разобрала · повтори');
     if (lastCommand === command && t - lastAction < 1600) return display('Повтор пропущен · слушаю');
     lastAction = t;
     lastCommand = command;
-    display('Слушаю · ' + words[actions.indexOf(command)]);
+    display('Слушаю · ' + result.word);
     step(command);
   }
   ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -116,7 +139,7 @@ export async function listen(train, step, display, blocked = () => false, fail =
     quiet = 0,
     last = 0,
     skip = false;
-  if (refs.length < 9) ask();else display('Слушаю');
+  if (refs.length < target) ask();else display('Слушаю');
   function tick(t) {
     if (!ctx || run !== generation) return;
     loop = requestAnimationFrame(tick);

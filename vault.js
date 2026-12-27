@@ -132,10 +132,10 @@ export async function mergeVault(book,prefs,remote,base,choose) {
   const next=structuredClone(book || {Projects:[],Selected:0});
   const versions={};
   let push=false, pull=false;
-  function take(key,label,local,cloud) {
+  function take(key,label,local,cloud,decrease=false) {
     const different=local!==cloud && cloud!==undefined;
     let receive=different && (local===undefined || local===base[key]);
-    if (different && !receive && cloud!==base[key]) receive=!choose(label);
+    if (different && (decrease || !receive) && cloud!==base[key]) receive=!choose(label);
     versions[key]=receive?cloud:local;
     if (receive) pull=true;
     else if (local!==cloud) push=true;
@@ -149,7 +149,10 @@ export async function mergeVault(book,prefs,remote,base,choose) {
   const version=async p=>p && digest(new TextEncoder().encode(JSON.stringify(await capture(p))));
   for (const [i,p] of next.Projects.entries()) {
     const q=projects.get(p.SyncId);
-    if (take(p.SyncId,p.Name,await version(p),await version(q))) next.Projects[i]=withLocalFiles(q,p);
+    const iRow=q ? p.Parts.findIndex((t,j)=>t.Row>q.Parts[j]?.Row) : -1;
+    const label=iRow<0 ? p.Name : p.Name+' · '+p.Parts[iRow].Name+
+      ' · провязано на телефоне '+p.Parts[iRow].Row+', в облаке '+q.Parts[iRow].Row;
+    if (take(p.SyncId,label,await version(p),await version(q),iRow>=0)) next.Projects[i]=withLocalFiles(q,p);
     projects.delete(p.SyncId);
   }
   for (const p of projects.values()) {

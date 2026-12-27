@@ -15,14 +15,20 @@ export function stop() {
   ctx?.close().catch(() => {});
   ctx = null;
 }
+function envelope(v) {
+  const a = v.map((w,i) => 2*w + (v[i-1] ?? w) + (v[i+1] ?? w));
+  const norm = Math.hypot(...a) || 1;
+  return a.map(w => w/norm);
+}
 function dist(x, y) {
+  const sx=x.map(envelope), sy=y.map(envelope);
   let a = Array(y.length + 1).fill(1e6);
   a[0] = 0;
-  for (const v of x) {
+  for (const [k,v] of x.entries()) {
     const b = [1e6];
     for (let j = 0; j < y.length; j++) {
       let q = 1;
-      for (let i = 0; i < v.length; i++) q -= v[i] * y[j][i];
+      for (let i = 0; i < v.length; i++) q -= .6*v[i]*y[j][i] + .4*sx[k][i]*sy[j][i];
       b.push(q + Math.min(a[j], a[j + 1] + .09, b[j] + .09));
     }
     a = b;
@@ -37,7 +43,7 @@ export function match(x, refs) {
       action: actions[i]
     };
   }).sort((a, b) => a.score - b.score);
-  return scores[0].score < .40 && scores[1].score - scores[0].score > .06 ? scores[0].action : 0;
+  return scores[0].score < (scores[0].action === 1 ? .40 : .36) && scores[1].score - scores[0].score > .06 ? scores[0].action : 0;
 }
 export async function listen(train, step, display, blocked = () => false, fail = stop) {
   stop();
@@ -116,7 +122,7 @@ export async function listen(train, step, display, blocked = () => false, fail =
     }
     a.getFloatTimeDomainData(buf);
     const rms = Math.sqrt(buf.reduce((v, w) => v + w * w, 0) / buf.length);
-    if (rms > Math.max(.006, noise * 3)) {
+    if (rms > (frames.length ? Math.max(.0025, noise * 1.8) : Math.max(.004, noise * 2.4))) {
       quiet = 0;
       if (skip) {
         noise = .97 * noise + .03 * rms;

@@ -731,7 +731,7 @@ async function action(a, i) {
       btn('daily','Автокопии за неделю','wide plain') +
       btn('import', 'Восстановить из копии', 'wide mint') +
       '<small>Изделия из копии добавятся к текущим. Перед удалением приложения сохрани копию на устройстве.</small>' +
-      '<p class="sub">Рядок 8.5.1 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
+      '<p class="sub">Рядок 8.5.2 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
   }
   if (a === 'download') return backup();
   if (a === 'doc') return showDoc();
@@ -1000,7 +1000,7 @@ async function vaultTick(client,manual) {
   vaultBusy=true;
   try {
     const {etag,data}=await client.read();
-    if(!ready()) return;
+    if(!ready()) {if(client===vaultClient) queueVault(150);return;}
     const base=JSON.parse(localStorage.getItem('vaultBase')||'{}');
     const result=await mergeVault(book,prefs,data,base,label=>{
       if(!manual || !ready()) throw Error('Разные версии · сверить');
@@ -1008,7 +1008,7 @@ async function vaultTick(client,manual) {
       if(confirm(label+' · принять версию облака?')) return false;
       throw Error('Сверка отменена');
     });
-    if(!ready()) return;
+    if(!ready()) {if(client===vaultClient) queueVault(150);return;}
     if(!result) return cloudStatus('Добавь изделие');
     if(result.pull) {
       applyingCloud=true;
@@ -1063,7 +1063,7 @@ draw();
 wake();
 if (recovery.length) notify(recovery.join(' '));
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?release=8.5.1').then(() => navigator.serviceWorker.ready).then(() => {
+  navigator.serviceWorker.register('./sw.js?release=8.5.2').then(() => navigator.serviceWorker.ready).then(() => {
     offline = true;
     badge();
   }).catch(() => notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'));

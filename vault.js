@@ -1,5 +1,5 @@
 import {channel, digest} from './transport.js';
-import {capture} from './sync.js';
+import {capture, apply} from './sync.js';
 import {valid, uuid} from './core.js';
 
 export function settings(address, token) {
@@ -26,6 +26,86 @@ export async function exchange(config, code, name, value, tag) {
   const data = await wire.open(await response.text());
   if (data.id!==name) throw Error('Не тот документ');
   return {etag,data};
+}
+
+// A delta always describes all progress differences from the encrypted plan.
+// Replacing it does not depend on receiving previous updates in order.
+export async function makeDelta(base, value, origin) {
+  if (base.book.Projects.length!==value.book.Projects.length) return null;
+  const items={};
+  for (const p of value.book.Projects) {
+    const original=base.book.Projects.find(q=>q.SyncId===p.SyncId);
+    if (!original) return null;
+    const before=await capture(original), after=await capture(p);
+    if (before.plan!==after.plan) return null;
+    if (JSON.stringify(before)!==JSON.stringify(after)) items[p.SyncId]=after;
+  }
+  return {id:'progress',origin,items,tone:value.tone,notices:value.notices};
+}
+
+export async function expandDelta(base, delta, origin) {
+  if (delta.id!=='progress' || delta.origin!==origin) throw Error('Проверь версию плана');
+  const next=structuredClone(base);
+  for (const [id,snapshot] of Object.entries(delta.items)) {
+    const p=next.book.Projects.find(q=>q.SyncId===id);
+    if (!p || (await capture(p)).plan!==snapshot.plan) throw Error('План изменён');
+    apply(p,snapshot);
+  }
+  next.tone=delta.tone;
+  next.notices=delta.notices;
+  return next;
+}
+
+export function stateClient(config,code) {
+  const {address,token}=settings(config.address,config.token);
+  const wire=channel(code,true);
+  let cache;
+  function request(path,headers={},body,signal=AbortSignal.timeout(90000)) {
+    return fetch(address+'/'+path,{method:body?'PUT':'GET',body,signal,credentials:'omit',
+      cache:'no-store',redirect:'error',headers:{Authorization:'Bearer '+token,'X-Ryadok':'phone',...headers}});
+  }
+  return {
+    async read() {
+      const headers=cache?{'If-None-Match':cache.etag,'X-Base':cache.origin}:{};
+      const response=await request('state',headers);
+      const etag=response.headers.get('etag');
+      if(response.status===404 && etag==='"empty"') {cache=null; return {etag};}
+      const fast=response.headers.get('x-delta')==='1';
+      if(response.status===304 && cache && cache.etag===etag) {
+        cache.fast=fast;
+        return cache;
+      }
+      if(!response.ok || !etag) throw Error('Проверь облако');
+      const [cipher,patch]= (await response.text()).split('\n');
+      const origin=response.headers.get('x-base')||'';
+      const key=await wire;
+      if(cipher && origin && await digest(new TextEncoder().encode(cipher))!==origin) throw Error('Данные повреждены');
+      const base=cipher?await key.open(cipher):cache?.origin===origin?cache.base:null;
+      if(base?.id!=='state') throw Error('Нет плана');
+      const data=patch?await expandDelta(base,await key.open(patch),origin):base;
+      return cache={etag,base,data,origin,fast};
+    },
+    async write(value,etag) {
+      const delta=cache?.fast && cache.origin && await makeDelta(cache.base,value,cache.origin);
+      const headers={'If-Match':etag};
+      if(delta) Object.assign(headers,{'X-Base':cache.origin,'X-Delta':'1'});
+      const cipher=await (await wire).seal(delta||value);
+      const response=await request('state',headers,cipher);
+      if(response.status===412) throw Error('Повторить сверку');
+      if(!response.ok) throw Error('Запись не удалась');
+      const next=response.headers.get('etag');
+      if(!next) throw Error('Нет версии');
+      cache=delta?{...cache,data:value,etag:next}:{etag:next,data:value,base:value,
+        origin:await digest(new TextEncoder().encode(cipher)),fast:false};
+    },
+    async watch(signal) {
+      if(!cache) return true;
+      const response=await request('watch',{'If-None-Match':cache.etag},undefined,signal);
+      if(response.status===304) return false;
+      if(response.status!==200) throw Error('Нет уведомлений');
+      return true;
+    }
+  };
 }
 
 function clean(p) {

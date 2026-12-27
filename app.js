@@ -76,7 +76,7 @@ function changed() {
     throw e;
   }
   draw();
-  sync81.schedule();
+  if (localStorage.getItem("vault84")) queueVault(); else sync81.schedule();
 }
 function badge() {
   $('#sync').textContent = syncStatus || (offline ? 'Готово офлайн' : 'Локально');
@@ -290,6 +290,7 @@ let context,
   utterance = null;
 function savePrefs() {
   writeLocal('prefs8', prefs);
+  if(localStorage.getItem('vault84')) queueVault();
 }
 function unlock() {
   if (!ready) {
@@ -725,7 +726,7 @@ async function action(a, i) {
       btn('daily','Автокопии за неделю','wide plain') +
       btn('import', 'Восстановить из копии', 'wide mint') +
       '<small>Изделия из копии добавятся к текущим. Перед удалением приложения сохрани копию на устройстве.</small>' +
-      '<p class="sub">Рядок 8.4 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
+      '<p class="sub">Рядок 8.5 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
   }
   if (a === 'download') return backup();
   if (a === 'doc') return showDoc();
@@ -848,12 +849,15 @@ function syncPanel() {
     if (diff) html += '<small>Провязано · телефон / ПК</small>' + diff;
     html += '<h3>' + esc(c.name) + '</h3><p>Прогресс различается. Какой вариант оставить для всего изделия?</p>' + btn('phone81', 'Телефон<br>' + label(c.phone), 'wide mint') + btn('pc81', 'Компьютер<br>' + label(c.pc), 'wide rose') + btn('download', 'Сохранить копию телефона', 'wide plain');
   }
-  html += '<p>Открой Рядок 8.4 на ПК. Новые изделия и изменения планов приходят с ПК. Ряды передаются в обе стороны. Если план изменён на телефоне, сохрани копию перед заменой. Файлы и разметка останутся на устройстве. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>';
+  html += '<p>Открой Рядок 8.5 на ПК. Новые изделия и изменения планов приходят с ПК. Ряды передаются в обе стороны. Если план изменён на телефоне, сохрани копию перед заменой. Файлы и разметка останутся на устройстве. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>';
   if (!enabled) html += '<p>На ПК нажми «Синхронизация с телефоном» → «Включить». Наведи камеру на QR-код в окне Рядка.</p>' + btn('scanQR', 'Сканировать QR-код', 'wide mint') + '<form id="pairform"><label>Личный код<input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="22 символа"></label><button class="wide wine">Подключить</button></form>';else html += btn('connect81', 'Сверить сейчас', 'wide mint') + btn('unlink81', 'Отключить на телефоне', 'wide plain');
   const last=localStorage.getItem('lastExchange');
   html+='<small>Последний обмен · '+esc(last||'ещё не было')+'</small>';
   if(enabled) html+=btn('vault','Облако WebDAV','wide mint');
-  if(localStorage.getItem('vault84')) return popup('Синхронизация',html+'<small>Обмен через свой сервер, пока приложение открыто. При конфликте нажми «Сверить сейчас».</small>');
+  if(localStorage.getItem('vault84')) return popup('Синхронизация',
+    '<div class="ahead" id="connection81">'+esc(syncStatus||'WebDAV')+'</div>'+
+    '<small>Последний обмен · '+esc(last||'ещё не было')+'</small>'+
+    btn('connect81','Сверить сейчас','wide mint')+btn('vault','Облако WebDAV','wide mint')+btn('unlink81','Отключить на телефоне','wide plain')+'<small>Обмен через свой сервер, пока приложение открыто. При конфликте нажми «Сверить сейчас».</small>');
   popup('Синхронизация с ПК', html + '<small>Через публичные тестовые серверы EMQX и shiftr.io передаются зашифрованные планы, названия, заметки и прогресс. Сервисы видят IP и время обмена. PDF, фотографии и звук остаются на устройстве. Код даёт доступ к изменению рядов, храни его в тайне.</small>');
   if (!enabled) $('#pairform').onsubmit = async e => {
     e.preventDefault();
@@ -870,20 +874,55 @@ function syncPanel() {
     }
   };
 }
-import {settings, exchange, mergeVault} from './vault.js';
+import {settings, exchange, mergeVault, stateClient} from './vault.js';
 import {encode,decode as decodeBytes} from './transport.js';
-let vaultBusy=false, vaultTimer;
+let vaultBusy=false, vaultTimer, vaultClient, vaultWatch, applyingCloud=false, pendingManual=false;
+function queueVault(delay=300,manual=false) {
+  if(applyingCloud || !vaultClient) return;
+  pendingManual ||= manual;
+  vaultWatch?.abort();
+  vaultWatch=null;
+  clearTimeout(vaultTimer);
+  vaultTimer=setTimeout(runVault,delay);
+}
+function stopVault() {
+  clearTimeout(vaultTimer);
+  vaultWatch?.abort();
+  vaultClient=null;
+  pendingManual=false;
+}
+async function runVault() {
+  const client=vaultClient;
+  if(!client || document.hidden || navigator.onLine===false) return;
+  if(vaultBusy) return queueVault(400);
+  const manual=pendingManual;
+  pendingManual=false;
+  vaultTimer=null;
+  const synced=await vaultTick(client,manual);
+  if(vaultTimer!=null) return;
+  if(client!==vaultClient || document.hidden) return;
+  if(!synced) return queueVault(pendingManual?100:15000);
+  if(pendingManual || state.seq!==synced.seq) return queueVault(100);
+  const watch=vaultWatch=new AbortController();
+  const timeout=setTimeout(()=>{if(vaultWatch===watch) queueVault(100);},65000);
+  try {
+    await client.watch(watch.signal);
+    if(!watch.signal.aborted && client===vaultClient) queueVault(50);
+  } catch {
+    if(client===vaultClient && vaultWatch===watch && !watch.signal.aborted) queueVault(15000);
+  } finally {clearTimeout(timeout);}
+}
 function recordExchange() {
   try { localStorage.setItem('lastExchange',new Date().toLocaleString('ru-RU')); } catch {}
 }
 function forgetVault() {
   localStorage.removeItem('vault84');
   localStorage.removeItem('vaultBase');
-  clearTimeout(vaultTimer);
+  stopVault();
 }
 function vaultPanel() {
   const config=JSON.parse(localStorage.getItem('vault84')||'null');
-  popup('Облако WebDAV','<p>Планы, ряды и уведомления будут сверяться каждые 20 секунд через твой сервер. Для двух устройств нужен один код привязки.</p>'+
+  popup('Облако WebDAV','<p>Планы, ряды и уведомления отправляются после изменений через твой сервер. Для двух устройств нужен один код привязки.</p>'+
     '<form id="cloudForm"><label>HTTPS-адрес сервера Рядка<input name="address" type="url" required></label>'+
     '<label>Токен сервера, не пароль диска<input name="token" autocomplete="off" type="password" required></label>'+
     '<small>Токен сохранится в этом браузере.</small><button class="wide wine">Подключить</button></form>'+
@@ -948,15 +987,14 @@ function cloudStatus(text) {
   badge();
   if($('#connection81')) $('#connection81').textContent=text;
 }
-async function vaultTick(raw,manual) {
-  const code=localStorage.getItem('pair81'), seq=state.seq;
-  const active=()=>raw===localStorage.getItem('vault84') && code===localStorage.getItem('pair81');
-  const ready=()=>active() && seq===state.seq && !document.hidden && (!modal.open || $('#connection81'));
-  if(vaultBusy || !ready()) return;
+async function vaultTick(client,manual) {
+  const seq=state.seq;
+  const ready=()=>client===vaultClient && seq===state.seq && !document.hidden &&
+    (!modal.open || $('#connection81') || (viewer && $('#canvas') && !$('#canvas').onpointerdown));
+  if(!ready()) {queueVault(1500);return;}
   vaultBusy=true;
   try {
-    const cfg=JSON.parse(raw);
-    const {etag,data}=await exchange(cfg,code,'state');
+    const {etag,data}=await client.read();
     if(!ready()) return;
     const base=JSON.parse(localStorage.getItem('vaultBase')||'{}');
     const result=await mergeVault(book,prefs,data,base,label=>{
@@ -968,51 +1006,59 @@ async function vaultTick(raw,manual) {
     if(!ready()) return;
     if(!result) return cloudStatus('Добавь изделие');
     if(result.pull) {
-      book=result.next;
-      changed();
-      Object.assign(prefs,{tone:result.tone,inc:result.notices});
-      savePrefs();
-      draw();
+      applyingCloud=true;
+      try {
+        const previous=current(book)[0];
+        book=result.next;
+        changed();
+        Object.assign(prefs,{tone:result.tone,inc:result.notices});
+        savePrefs();
+        draw();
+        if(viewer) {
+          if(previous?.Selected!==current(book)[0]?.Selected) close();
+          else paintGrid(book,viewer,body);
+        }
+      } finally {applyingCloud=false;}
     }
-    if(result.upload) await exchange(cfg,code,'state',result.upload,etag);
-    if(!active()) return;
+    const saved=state.seq;
+    if(result.upload) await client.write(result.upload,etag);
+    if(client!==vaultClient) return;
     localStorage.setItem('vaultBase',JSON.stringify(result.versions));
     recordExchange();
-    cloudStatus('Синхронно');
+    cloudStatus(saved===state.seq?'Синхронно':'Отправляю…');
+    return {seq:saved};
   } catch(e) {
-    if(active()) cloudStatus(/^(Разные версии|Сверка отменена)/.test(e.message)?e.message:'Проверь облако');
+    if(client===vaultClient && e.message==='Повторить сверку') queueVault(350);
+    if(client===vaultClient) cloudStatus(/^(Разные версии|Сверка отменена|Повторить)/.test(e.message)?e.message:'Проверь облако');
   } finally { vaultBusy=false; }
 }
 function startSync(manual=false) {
-  clearTimeout(vaultTimer);
   const raw=localStorage.getItem('vault84');
-  if(!raw) return sync81.start();
+  if(!raw) {stopVault();return sync81.start();}
   sync81.stop();
+  if(!vaultBusy || !vaultClient || !manual) {
+    stopVault();
+    vaultClient=stateClient(JSON.parse(raw),localStorage.getItem('pair81'));
+  }
   cloudStatus('WebDAV');
-  const poll=()=>{
-    if(raw!==localStorage.getItem('vault84')) return;
-    vaultTimer=setTimeout(poll,20000);
-    vaultTick(raw,manual);
-    manual=false;
-  };
-  poll();
+  queueVault(0,manual);
 }
 window.addEventListener('online', () => startSync());
 window.addEventListener('offline', () => startSync());
-window.addEventListener('pagehide', () => sync81.stop());
+window.addEventListener('pagehide', () => {stopVault();sync81.stop();});
 window.addEventListener('pageshow', e => {
   if (e.persisted) startSync();
 });
 window.addEventListener('storage', e => {
   if (e.key === 'pair81' || e.key==='vault84') startSync();
 });
-document.addEventListener('visibilitychange', () => document.hidden ? sync81.stop() : startSync());
+document.addEventListener('visibilitychange', () => document.hidden ? (vaultWatch?.abort(),sync81.stop()) : startSync());
 startSync();
 draw();
 wake();
 if (recovery.length) notify(recovery.join(' '));
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?release=8.4.2').then(() => navigator.serviceWorker.ready).then(() => {
+  navigator.serviceWorker.register('./sw.js?release=8.5.0').then(() => navigator.serviceWorker.ready).then(() => {
     offline = true;
     badge();
   }).catch(() => notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'));

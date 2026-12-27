@@ -115,7 +115,7 @@ function draw() {
   $('#navigation').className = p ? '' : 'empty';
   if (mic && p?.SyncId !== micProject) return off();
   if (!p) {
-    $('#content').innerHTML = '<div class="card intro"><svg class="art" viewBox="0 0 240 175" fill="none"><ellipse cx="118" cy="155" rx="86" ry="9" fill="#eedede"/><g stroke="#90613f" stroke-width="5"><path d="M37 18L185 139M200 12L55 138"/><circle cx="36" cy="17" r="6" fill="#efb47d"/><circle cx="201" cy="12" r="6" fill="#efb47d"/></g><circle cx="114" cy="95" r="61" fill="#b94866"/><g stroke="#ffb5b4" stroke-width="4">' + [0, 1, 2, 3, 4].map(i => '<path d="M' + (63 + i * 10) + ' ' + (64 - i * 6) + ' Q ' + (119 + i * 10) + ' ' + (70 - i * 6) + ' ' + (151 + i * 6) + ' ' + (138 - i * 12) + '"/>').join('') + '<path d="M56 82Q107 91 135 151M56 96Q96 105 117 154M61 112Q83 122 95 150M124 155C168 125 202 175 219 141S174 127 203 154" /></g></svg><h1>Что вяжем?</h1><p>Начни с пустого счётчика или загрузи план вязания.</p>' + btn('new', 'Создать изделие', 'wide wine') + btn('import', 'Открыть план .ryadok', 'wide mint') + '</div>';
+    $('#content').innerHTML = '<div class="card intro"><svg class="art" viewBox="0 0 240 175" fill="none"><ellipse cx="118" cy="155" rx="86" ry="9" fill="#eedede"/><g stroke="#90613f" stroke-width="5"><path d="M37 18L185 139M200 12L55 138"/><circle cx="36" cy="17" r="6" fill="#efb47d"/><circle cx="201" cy="12" r="6" fill="#efb47d"/></g><circle cx="114" cy="95" r="61" fill="#b94866"/><g stroke="#ffb5b4" stroke-width="4">' + [0, 1, 2, 3, 4].map(i => '<path d="M' + (63 + i * 10) + ' ' + (64 - i * 6) + ' Q ' + (119 + i * 10) + ' ' + (70 - i * 6) + ' ' + (151 + i * 6) + ' ' + (138 - i * 12) + '"/>').join('') + '<path d="M56 82Q107 91 135 151M56 96Q96 105 117 154M61 112Q83 122 95 150M124 155C168 125 202 175 219 141S174 127 203 154" /></g></svg><h1>Что вяжем?</h1><p>Начни с пустого счётчика или загрузи план вязания.</p>' + btn('new', 'Создать изделие', 'wide wine') + btn('import', 'Открыть план .ryadok', 'wide mint') + '<small>Если план в ZIP, сначала распакуй архив в приложении «Файлы».</small></div>';
     return;
   }
   let {
@@ -160,7 +160,7 @@ function form(title, items, fn) {
 function selectFile(accept, fn) {
   let i = document.createElement('input');
   i.type = 'file';
-  i.accept = accept;
+  if (accept) i.accept = accept;
   i.onchange = () => {
     if (i.files.length) Promise.resolve(fn(i.files[0])).catch(problem);
   };
@@ -695,13 +695,18 @@ async function action(a, i) {
     if (t !== p.Parts[p.Selected]) alertRow(p, true);
     return;
   }
-  if (a === 'import') return selectFile('.ryadok,.json,application/json,application/xml,text/xml,*/*', async f => {
+  // Android may disable unknown extensions when any MIME filters are present.
+  if (a === 'import') return selectFile(null, async f => {
+    const head = await f.slice(0, 512).text();
+    if (head.startsWith('PK\x03\x04')) throw Error('Распакуй ZIP в приложении «Файлы» и выбери один файл .ryadok нужного размера.');
+    if (head.startsWith('%PDF-')) throw Error('Добавь PDF через «PDF и схемы». Здесь нужен план .ryadok или копия JSON.');
+    if (head.trimStart() && !/^[<{]/.test(head.trimStart())) throw Error('Выбери план .ryadok или резервную копию JSON.');
     let raw = await f.text();
     if (raw.trimStart().startsWith('{')) {
       if (!(await restore(raw))) return;
     } else {
       let q = parsePlan(raw);
-      if (!confirm(q.Name + ' · ' + q.Parts.length + ' этапов. Добавить в изделия?')) return;
+      if (!confirm(q.Name + ' · всего этапов — ' + q.Parts.length + '. Добавить в изделия?')) return;
       add(q);
     }
     close();
@@ -726,7 +731,7 @@ async function action(a, i) {
       btn('daily','Автокопии за неделю','wide plain') +
       btn('import', 'Восстановить из копии', 'wide mint') +
       '<small>Изделия из копии добавятся к текущим. Перед удалением приложения сохрани копию на устройстве.</small>' +
-      '<p class="sub">Рядок 8.5 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
+      '<p class="sub">Рядок 8.5.1 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
   }
   if (a === 'download') return backup();
   if (a === 'doc') return showDoc();
@@ -1058,7 +1063,7 @@ draw();
 wake();
 if (recovery.length) notify(recovery.join(' '));
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?release=8.5.0').then(() => navigator.serviceWorker.ready).then(() => {
+  navigator.serviceWorker.register('./sw.js?release=8.5.1').then(() => navigator.serviceWorker.ready).then(() => {
     offline = true;
     badge();
   }).catch(() => notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'));

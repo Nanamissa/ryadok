@@ -1,3 +1,97 @@
+import {lineFor,chartPanel,rowSummary} from './jacquard.js';
+let chartZoom=24,wholeRow=true;
+
+// Advance speech only. Group markers and the row counter remain manual.
+let pacedMode=false, pacing=null;
+function projectTempo(line){
+  const [project]=current(book);
+  const key=line.c.DoubleKnit?'PairTempo':'StitchTempo';
+  const speed=project[key];
+  const valid=x=>Number.isFinite(x) && x>=.5 && x<=30;
+  if(speed && valid(speed.seconds) && Array.isArray(speed.samples) &&
+      speed.samples.length<=5 && speed.samples.every(valid)) return speed;
+  return project[key]={seconds:line.c.DoubleKnit?4:2,samples:[]};
+}
+function stopPacing(learn=false){
+  if(!pacing) return;
+  const {start,line,speed,paused,timer}=pacing;
+  clearTimeout(timer);
+  pacing=null;
+  window.speechSynthesis?.cancel();
+  if(!learn || paused) return;
+  const x=(performance.now()-start)/1000/line.n;
+  if(x<.5 || x>30 || x>speed.seconds*3 || x<speed.seconds/4) return;
+  speed.updated=Math.max(Date.now(),(speed.updated||0)+1);
+  speed.samples.push(x);
+  if(speed.samples.length>5) speed.samples.shift();
+  const a=[...speed.samples].sort((a,b)=>a-b);
+  speed.seconds=Math.round((a[(a.length-1)>>1]+a[a.length>>1])*5)/10;
+}
+function paceText(){
+  const {line,index}=pacing,r=line.runs[index];
+  const n=r.end-r.start,d=n%100>=11 && n%100<=14?0:n%10;
+  const unit=(line.c.DoubleKnit?['пара','пары','пар']:['петля','петли','петель'])[d===1?0:d>=2 && d<=4?1:2];
+  return line.yarns[r.id].name+', '+n+' '+unit;
+}
+function paceControls(line){
+  if(!pacedMode) return btn('paceOn','В моём темпе','wide mint');
+  const speed=projectTempo(line);
+  return '<div class="line">'+btn('paceSpeed','−','mint',-1)+
+    '<strong>'+speed.seconds.toFixed(1)+' с на '+(line.c.DoubleKnit?'пару':'петлю')+'</strong>'+
+    btn('paceSpeed','+','mint',1)+'</div><small id="paceNow"></small><div class="line">'+
+    btn('pacePause',pacing?.paused?'Продолжить':'Пауза','wine')+
+    btn('paceOff','Без пауз','mint')+'</div>';
+}
+function paceStatus(){
+  if(!pacing || !$('#paceNow')) return;
+  $('#paceNow').textContent=(pacing.paused?'Пауза':'Сейчас')+' · '+paceText()+' · '+(pacing.index+1)+' / '+pacing.line.runs.length;
+}
+function nextPhrase(){
+  const p=pacing;
+  if(!p || p.paused) return;
+  if(document.hidden || modal.open) return pausePacing();
+  if(window.speechSynthesis?.speaking){
+    p.timer=setTimeout(nextPhrase,150);
+    return;
+  }
+  speakRun(p.index+1);
+}
+function speakRun(index,resume=false){
+  const p=pacing;
+  const run=p.line.runs[index];
+  if(!run) return;
+  clearTimeout(p.timer);
+  p.index=index;
+  paceStatus();
+  sound(paceText(),true);
+  if(!resume) p.due=performance.now()+1000*(run.end-run.start)*p.speed.seconds;
+  if(index+1<p.line.runs.length) p.timer=setTimeout(nextPhrase,Math.max(300,p.due-performance.now()));
+}
+function beginPacing(t,line){
+  stopPacing();
+  const [project]=current(book);
+  pacing={t,projectId:project.SyncId,part:project.Selected,row:t.Row,start:performance.now(),index:0,speed:projectTempo(line),line};
+  speakRun(0);
+}
+function pausePacing(){
+  if(!pacing) return;
+  if(pacing.paused){
+    const shift=performance.now()-pacing.paused;
+    pacing.start+=shift;
+    pacing.due+=shift;
+    pacing.paused=0;
+    speakRun(pacing.index,true);
+  }else{
+    clearTimeout(pacing.timer);
+    window.speechSynthesis?.cancel();
+    pacing.paused=performance.now();
+  }
+  paceStatus();
+  const b=$('[data-a=pacePause]');
+  if(b)b.textContent=pacing.paused?'Продолжить':'Пауза';
+}
+
+const chartSpeech=line=>line && (wholeRow?rowSummary(line,true).text:line.speech);
 import { events, id, part, project, current, valid, ended, row, stats, next, done, step, trackRow, adjust, parsePlan, finishChoice, finish } from './core.js';
 import { listen, stop } from './voice.js';
 import { recovery, readLocal, writeLocal, readUpdate, saveState, attachmentKeys, removeUnused, normalize, upload, load } from './storage.js';
@@ -83,6 +177,7 @@ function badge() {
   $('#sync').className = (syncStatus ? syncStatus === 'Синхронно' : offline) ? '' : 'warn';
 }
 function popup(title, html) {
+  if(pacing && !pacing.paused) pausePacing();
   stopScan();
   body.innerHTML = '<div class="line"><h2>' + esc(title) + '</h2>' + btn('close', '×', 'close') + '</div><div id="problem"></div>' + html;
   if (!modal.open) modal.showModal();
@@ -112,6 +207,16 @@ function draw() {
   }
   badge();
   let [p, t] = current(book);
+  // A sync replaces the book object. Keep the timer and cue if the row is unchanged.
+  if(pacing && pacing.t!==t && t && pacing.projectId===p.SyncId && pacing.part===p.Selected && pacing.row===t.Row){
+    const line=lineFor(t);
+    if(line && JSON.stringify(line.c)===JSON.stringify(pacing.line.c)){
+      pacing.t=t;
+      pacing.speed=projectTempo(line);
+    }
+  }
+  if(pacing && (pacing.t!==t || pacing.row!==t.Row || ended(t) || stats(t).pause)) stopPacing();
+  if(!t || ended(t) || !lineFor(t)) pacedMode=false;
   $('#navigation').className = p ? '' : 'empty';
   if (mic && p?.SyncId !== micProject) return off();
   if (!p) {
@@ -139,6 +244,21 @@ function draw() {
   }
   let rows = active.map(c => '<span>' + esc(c.Name) + ' · ' + done(c, t.Row) + ' из ' + c.Times + ' · ' + (now.includes(c) ? 'сейчас' : 'ряд ' + next(c, t.Row)) + '</span>').join('');
   $('#content').innerHTML = '<div class="card"><h1>' + esc(p.Name) + '</h1>' + btn('parts', esc(t.Name) + '  ▾', 'mint') + '<div class="kicker">' + (ended(t) ? 'Завершено' : 'Текущий ряд') + (t.Goal ? ' из ' + t.Goal : '') + '</div>' + btn('edit', at, at > 999 ? 'long' : 'plainNumber').replace('<button', '<button id="count"') + (t.Goal ? '<progress max="' + t.Goal + '" value="' + t.Row + '"></progress>' : '') + '<small>Провязано ' + t.Row + (live ? ' · ' + live + (live !== after ? ' → ' + after : '') + ' п.' : '') + '</small>' + hint + '<div class="actions">' + btn('minus', '−', 'rose') + btn(pause ? 'confirm' : ended(t) ? 'parts' : 'plus', pause ? 'Дальше' : ended(t) ? 'К деталям' : '+', 'wine') + '</div>' + btn('cycles', rows || '+ Добавить повтор', 'strip wide ' + (now.length ? 'warn' : 'mint')) + (t.Note ? btn('plan', 'Инструкция · стр. ' + esc(t.Page), 'plain') : '') + (!t.Goal && t.Note ? btn('finish', t.Finished ? 'Продолжить' : 'Завершить этап', 'wide rose') : '') + '</div>' + '<div class="notices">' + (!ready && (prefs.tone || prefs.say) ? btn('startAudio', 'Включить звук', 'green') : '') + '</div>' + btn('mic', mic ? esc(spoken) + ' · Стоп' : canMic ? 'Включить микрофон' : 'Как включить микрофон', 'wide ' + (mic ? 'wine' : 'green')).replace('<button', '<button id="voice"') + '<small id="screenInfo"></small>';
+  const line=!ended(t) && !pause && lineFor(t);
+  if(line){
+    const actions=$('#content .actions');
+    actions.insertAdjacentHTML('beforebegin',chartPanel(line,esc,btn,chartZoom,wholeRow,wholeRow?paceControls(line):"",pacedMode));
+    if(pacedMode){
+      if(!pacing && !document.hidden && !modal.open) beginPacing(t,line);
+      paceStatus();
+    }
+    if(!wholeRow){
+    const fabric=$('#chart86 .fabric'), mark=fabric.querySelector('b');
+    fabric.scrollLeft=line.pos===0?(line.back?0:fabric.scrollWidth):mark.offsetLeft+(mark.offsetWidth-fabric.clientWidth)/2;
+    $('#chart86 [data-i="-1"]').disabled=line.pos===0;
+    $('#chart86 [data-i="1"]').disabled=line.pos===line.runs.length-1;
+    }
+  }
   $('[data-a=minus]').disabled = !canUndo;
   screenStatus();
 }
@@ -264,6 +384,8 @@ async function toggleMic(train) {
       const [p, t] = current(book);
       if (!p || micProject !== p.SyncId) return off();
       if (d === 1 && stats(t).pause) return notify('Скажи «дальше» для подтверждения');
+      if (d===2 && !stats(t).pause && !ended(t) && lineFor(t))
+        return action('chartStep',1).catch(problem);
       if (d === 2 && !stats(t).pause) return notify('Нет перехода для подтверждения');
       action(d === 1 ? 'plus' : d === 2 ? 'confirm' : 'minus').catch(problem);
     }, status, blocked, fail);
@@ -306,9 +428,9 @@ function unlock() {
     node.start();
   } catch {}
 }
-function sound(text) {
+function sound(text,quiet=false) {
   if (!ready || document.hidden) return;
-  if (prefs.tone && context) {
+  if (!quiet && prefs.tone && context) {
     try {
       if (context.state !== 'running') context.resume().catch(() => {});
       const osc = context.createOscillator(),
@@ -344,11 +466,16 @@ function sound(text) {
   synth.speak(u);
 }
 function messageFor(p, moved = false) {
-  return events(p, moved).filter(([k]) => prefs[k]).map(x => x[1].replace(/\.+$/, '')).join('. ');
+  const t=p.Parts[p.Selected],line=!ended(t) && !stats(t).pause && lineFor(t);
+  const text=events(p, moved).filter(([k]) => prefs[k]).map(x => x[1].replace(/\.+$/, '')).join('. ');
+  return line && !pacedMode?[text,chartSpeech(line)].filter(Boolean).join('. '):text;
 }
 function alertRow(p, moved = false) {
   const text = messageFor(p, moved);
   if (!text) return;
+  if(pacedMode && pacing) return notify(text);
+  const active=p.Parts[p.Selected];
+  if (!ended(active) && !stats(active).pause && text===chartSpeech(lineFor(active))) return sound(text);
   if (viewer && $('#problem')) $('#problem').textContent = text;else {
     notify(text);
     rowToast = true;
@@ -427,9 +554,9 @@ document.addEventListener('change', e => {
     e.target.checked = prefs[k] = previous;
     return problem(error);
   }
+  if (k === 'say' && !prefs.say) {stopPacing();pacedMode=false;window.speechSynthesis?.cancel();}
   draw();
   if (k === 'awake') wake();
-  if (k === 'say' && !prefs.say) window.speechSynthesis?.cancel();
 });
 function voiceActions(a) {
   if (a === 'audio') {
@@ -533,7 +660,7 @@ async function showDoc(index) {
     '<label><input id="followRow" type="checkbox"> Следовать за рядом</label>' +
     (t.Grid ? btn('unmark', 'Убрать выбранную схему', 'wide plain') : '') + '</details>';
   popup((pdf ? 'Страница ' : 'Схема ') + num + ' / ' + total,
-    (failed ? '<p>Не удалось отобразить страницу. Открой оригинал PDF.</p>' : tools + surface) +
+    (failed ? '<p>Не удалось отобразить страницу. Открой оригинал PDF.</p>' : tools + surface + (t.Grid && t.Grid.Page === num ? '<section id="jac" hidden></section>' + btn('jacSetup','Жаккард','wide mint') : '')) +
     '<div class="line">' + btn('minus','−','rose') + '<b id="readrow"></b>' + btn('plus','+','wine') + '</div>' +
     (failed ? '' : options) + pageLink + btn('attach','Заменить файл','wide plain'));
   if (!failed) {
@@ -616,6 +743,61 @@ async function action(a, i) {
     wake();
   }
   const [p, t] = current(book);
+  if(a==='paceOn'){
+    if(!prefs.say || !window.speechSynthesis) return notify('Проверь озвучку в настройках голоса.');
+    unlock();
+    pacedMode=true;
+    return draw();
+  }
+  if(a==='paceOff'){
+    stopPacing();
+    pacedMode=false;
+    return draw();
+  }
+  if(a==='pacePause') return pacing?pausePacing():draw();
+  if(a==='paceSpeed' && pacing){
+    const p=pacing;
+    p.speed.updated=Math.max(Date.now(),(p.speed.updated||0)+1);
+    p.speed.samples=[];
+    p.speed.seconds=Math.min(30,Math.max(.5,Math.round((p.speed.seconds+i*.5)*10)/10));
+    const r=p.line.runs[p.index];
+    const ms=(r.end-r.start)*1000*p.speed.seconds;
+    p.due=(p.paused||performance.now())+ms;
+    clearTimeout(p.timer);
+    if(!p.paused && p.index+1<p.line.runs.length) p.timer=setTimeout(nextPhrase,ms);
+    return changed();
+  }
+  if(a==='chartStep' && pacing) {
+    if(!pacing.paused) speakRun(pacing.index+1);
+    return;
+  }
+  if (a==='zoomChart') {
+    chartZoom=Math.min(48,Math.max(8,chartZoom+i));
+    return draw();
+  }
+  if(a==='chartMode' || a==='chartStep' && wholeRow){
+    stopPacing(); pacedMode=false;
+    wholeRow=!wholeRow;
+    window.speechSynthesis?.cancel();
+    return draw();
+  }
+  if(a==='chartStep' || a==='chartSay'){
+    const line=!ended(t) && !stats(t).pause && lineFor(t);
+    if(!line) return;
+    unlock();
+    if(a==='chartStep'){
+      if(!line.runs[line.pos+i]) return notify('Последняя группа. Для следующего ряда скажи «плюс».');
+      t.ChartGroup=line.pos+i;
+      t.ChartRow=t.Row+1;
+      changed();
+    }
+    if(!prefs.say){
+      if(a==='chartSay') notify('Включи озвучку в настройках голоса');
+      return;
+    }
+    if(!window.speechSynthesis && a==='chartSay') return notify('На устройстве нет синтеза речи');
+    return sound(chartSpeech(lineFor(t)));
+  }
   if (a === 'close') return close();
   if (a === 'list' && mic) off();
   if (a === 'list') return popup('Изделия', (book?.Projects || []).map((q, j) => btn('pick', esc(q.Name) + '<small>' + esc(q.Parts[q.Selected].Name) + ' · ряд ' + row(q.Parts[q.Selected]) + '</small>', 'entry wide ' + (q === p ? 'active' : ''), j)).join('') + btn('new', '+ Новое изделие', 'wide wine') + btn('import', 'Открыть план или копию', 'wide mint'));
@@ -642,6 +824,7 @@ async function action(a, i) {
   if (a === 'edit') return form('Указать ряд', [['Какой ряд сейчас вяжешь?', Math.max(1, row(t)), 'number', 1, t.Goal || 999999]], v => {
     const prevRow=t.Row;
     t.Row = v - 1;
+    if(t.Charts?.length && prevRow!==t.Row) t.ChartGroup=t.ChartRow=0;
     trackRow(p,p.Selected,prevRow,false);
     t.Accepted = 0;
     t.Finished = false;
@@ -654,6 +837,7 @@ async function action(a, i) {
       plus: 1,
       confirm: 2
     }[a])) return;
+    stopPacing(a==='plus');
     trackRow(p,prevPart,prevRow,a==='plus');
     window.speechSynthesis?.cancel();
     changed();
@@ -666,7 +850,8 @@ async function action(a, i) {
       paintGrid(book, viewer, body);
       if ($('#problem')) $('#problem').textContent = '';
     }
-    if (a === 'plus') alertRow(p);
+    if (viewer && !ended(t) && lineFor(t) && !lineFor(t,prevRow+1)) close();
+    if (a === 'plus' || (!ended(t) && lineFor(t))) alertRow(p);
     return;
   }
   if (a === 'cycles') return popup('Повторы', t.Cycles.map((c, j) => '<p class="card">' + esc(c.Name) + ' · ' + done(c, t.Row) + ' из ' + c.Times + '<small>С ряда ' + c.First + ' · шаг ' + c.Every + '</small>' + (c.Locked ? '' : btn('cancelRepeat', 'Убрать', 'plain', j)) + '</p>').join('') + btn('repeat', '+ Добавить повтор', 'wide wine'));
@@ -736,7 +921,7 @@ async function action(a, i) {
       btn('daily','Автокопии за неделю','wide plain') +
       btn('import', 'Восстановить из копии', 'wide mint') +
       '<small>Изделия из копии добавятся к текущим. Перед удалением приложения сохрани копию на устройстве.</small>' +
-      '<p class="sub">Рядок 8.5.6 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
+      '<p class="sub">Рядок 8.6.5 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
   }
   if (a === 'download') return backup();
   if (a === 'doc') return showDoc();
@@ -753,6 +938,22 @@ async function action(a, i) {
     t.Grid = t.OtherGrids?.shift() || null;
     changed();
     return showDoc(t.Grid?.Page || viewer.num);
+  }
+  if (a === 'jacSetup') {
+    const g = t.Grid, page = viewer.num;
+    form('Жаккард', [['Клеток в ширину (0 — выключить)', g.Columns || 0, 'number', 0, 1000]], Columns => {
+      Object.assign(g, {Columns, DoubleKnit: $('#paired').checked, Stitch: 0, StitchRow: t.Row});
+      setTimeout(() => showDoc(page).catch(problem), 50);
+    });
+    $('#form button').insertAdjacentHTML('beforebegin','<label><input id="paired" type="checkbox"> Двусторонний · два цвета</label><p>В этом режиме одна клетка — пара петель. Схема с лицевой стороны, первый ряд лицевой. Цвета определяются по центрам клеток. Сверь со схемой.</p>');
+    $('#paired').checked = !!g.DoubleKnit;
+    return;
+  }
+  if (a === 'jacMove') {
+    t.Grid.StitchRow = t.Row;
+    t.Grid.Stitch = Number(i);
+    changed();
+    return paintGrid(book,viewer,body);
   }
   if (a === 'mark') return mark(t, viewer, form, showDoc, problem);
   if (a === 'nextpage' || a === 'prev') return showDoc(viewer.num + (a === 'prev' ? -1 : 1));
@@ -784,6 +985,7 @@ window.addEventListener('storage', e => {
   }
 });
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden && pacing && !pacing.paused) pausePacing();
   if (document.hidden && mic) off();
   wake();
 });
@@ -828,7 +1030,10 @@ const sync81 = progress({
     if (viewer && p.Selected !== q.Selected) close();
     draw();
     if (viewer) paintGrid(book, viewer, body);
+    const nextLine=!ended(t) && lineFor(t);
+    if(viewer && nextLine && !lineFor(u)) close();
     if (p.Selected !== q.Selected || t.Row !== u.Row) alertRow(p, p.Selected !== q.Selected);
+    else if(!pacedMode && !wholeRow && nextLine && nextLine.pos!==lineFor(u)?.pos && !stats(t).pause && prefs.say) sound(nextLine.speech);
   }
 });
 const {
@@ -859,7 +1064,7 @@ function syncPanel() {
     if (diff) html += '<small>Провязано · телефон / ПК</small>' + diff;
     html += '<h3>' + esc(c.name) + '</h3><p>Прогресс различается. Какой вариант оставить для всего изделия?</p>' + btn('phone81', 'Телефон<br>' + label(c.phone), 'wide mint') + btn('pc81', 'Компьютер<br>' + label(c.pc), 'wide rose') + btn('download', 'Сохранить копию телефона', 'wide plain');
   }
-  html += '<p>Открой Рядок 8.5 на ПК. Новые изделия и изменения планов приходят с ПК. Ряды передаются в обе стороны. Если план изменён на телефоне, сохрани копию перед заменой. Файлы и разметка останутся на устройстве. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>';
+  html += '<p>Открой Рядок 8.6.5 на ПК. Новые изделия и изменения планов приходят с ПК. Ряды, группы жаккарда и темп каждого изделия передаются в обе стороны. Если план изменён на телефоне, сохрани копию перед заменой. Файлы и разметка останутся на устройстве. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>';
   if (!enabled) html += '<p>На ПК нажми «Синхронизация с телефоном» → «Включить». Наведи камеру на QR-код в окне Рядка.</p>' + btn('scanQR', 'Сканировать QR-код', 'wide mint') + '<form id="pairform"><label>Личный код<input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="22 символа"></label><button class="wide wine">Подключить</button></form>';else html += btn('connect81', 'Сверить сейчас', 'wide mint') + btn('unlink81', 'Отключить на телефоне', 'wide plain');
   const last=localStorage.getItem('lastExchange');
   html+='<small>Последний обмен · '+esc(last||'ещё не было')+'</small>';
@@ -1068,7 +1273,7 @@ draw();
 wake();
 if (recovery.length) notify(recovery.join(' '));
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?release=8.5.6').then(() => navigator.serviceWorker.ready).then(() => {
+  navigator.serviceWorker.register('./sw.js?release=8.6.5').then(() => navigator.serviceWorker.ready).then(() => {
     offline = true;
     badge();
   }).catch(() => notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'));

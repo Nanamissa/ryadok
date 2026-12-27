@@ -1,3 +1,4 @@
+import {validCharts} from './jacquard.js';
 import { part, project } from './model.js';
 const attr = (e, k) => e.getAttribute(k) ?? '';
 function req(e, k, max) {
@@ -47,12 +48,12 @@ export function parsePlan(raw) {
     root = xml.documentElement;
   if (xml.doctype || xml.querySelector('parsererror')) throw Error('Ошибка XML');
   schema(root, 'ryadok', 'version name', true);
-  const version = num(root, 'version', 1, 2),
+  const version = num(root, 'version', 1, 3),
     p = project(req(root, 'name', 40)),
     names = new Set();
   if (!root.children.length || root.children.length > 150) throw Error('Нужно от 1 до 150 этапов.');
   p.Parts = Array.from(root.children, e => {
-    schema(e, 'part', 'name rows start end page note manual key' + (version === 2 ? ' ' + extra : ''), true);
+    schema(e, 'part', 'name rows start end page note manual key' + (version >= 2 ? ' ' + extra : ''), true);
     const t = {
       ...part(req(e, 'name', 40)),
       Key: e.getAttribute('key'),
@@ -70,6 +71,16 @@ export function parsePlan(raw) {
     let changes = new Map(),
       count = 0;
     for (let a of e.children) {
+      if (version===3 && a.tagName==='chart') {
+        schema(a,'chart','name first last repeat double round reverse palette cells');
+        (t.Charts??=[]).push({
+          Name:req(a,'name',40),First:num(a,'first',1),Last:num(a,'last',1,t.Goal||999999),
+          Repeat:num(a,'repeat',1,1000),DoubleKnit:!!num(a,'double',0,1),
+          Round:!!num(a,'round',0,1),Reverse:!!num(a,'reverse',0,1),
+          Palette:req(a,'palette',1200),Cells:req(a,'cells',512000)
+        });
+        continue;
+      }
       if (a.tagName === 'cue') {
         schema(a, 'cue', 'at title amount how pause');
         if (attr(a, 'how').length > 46) throw Error('Проверь поле how');
@@ -106,6 +117,7 @@ export function parsePlan(raw) {
       if (sum < 0 || sum > 99999) throw Error('Ошибка петель');
     }
     if (sum !== t.Expected) throw Error('Петли не сходятся · ' + t.Name);
+    if (!validCharts(t)) throw Error('Проверь цвета, ширину и ряды жаккарда');
     return t;
   });
   links(p.Parts);

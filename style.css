@@ -537,3 +537,42 @@ dialog p {
 #canvas .rapport { position:absolute; pointer-events:none; box-shadow:inset 0 0 0 3px #30d9bf; z-index:1; }
 details summary { padding:14px 0; color:var(--wine); cursor:pointer; font-weight:600; }
 #shade { accent-color:var(--wine); }
+
+dialog:has(#jac:not([hidden])) .scroll { max-height: 32dvh; }
+#jac { text-align:center; }
+#jac .yarns { position:relative; display:flex; gap:4px; overflow:auto; padding:4px; }
+#jac .yarns button { flex:none; padding:6px; min-width:46px; }
+#jac .active { outline:3px solid #982e55; }
+#jac span { display:inline-block; vertical-align:middle; width:21px; height:21px; border:1px solid #888; border-radius:5px; margin-right:4px; }
+#jac strong { flex:1; font-size:15px; }
+#jac .line button { padding:8px; min-height:46px; }
+#canvas i:has(em) { background:transparent; }
+#canvas i em { position:absolute; height:100%; outline:3px solid #00a999; box-shadow:0 0 0 1px white inset; }
+
+.card:has(#chart86) { padding:12px; }
+.card:has(#chart86) #count { font-size:38px; min-height:46px; height:auto; line-height:1.15; }
+.card:has(#chart86) h1 { margin:0; font-size:18px; }
+.card:has(#chart86) .actions button { min-height:52px; height:56px; font-size:32px; }
+#chart86 { margin:10px 0; background:#fff9f3; padding:10px; border-radius:18px; }
+#chart86 .line { display:flex; gap:6px; justify-content:center; align-items:center; margin:4px 0; }
+#chart86 .line strong { flex:1; text-align:left; overflow-wrap:anywhere; }
+#chart86 button { font-size:15px; padding:7px; min-width:44px; }
+#chart86 .line:last-of-type button { flex:1; }
+#chart86 i { display:inline-block; width:19px; height:19px; border:1px solid #8886; vertical-align:middle; margin-right:4px; border-radius:4px; }
+#chart86 .fabric { overflow-x:auto; padding:5px 22px; margin:6px 0; }
+#chart86 .fabric div { display:flex; margin:auto; width:max-content; opacity:.42; position:relative; }
+#chart86 .fabric .focus { opacity:1; }
+#chart86 .fabric i { width:var(--cell); height:var(--cell); margin:0; border-radius:0; }
+#chart86 b { position:absolute; height:100%; box-shadow:inset 0 0 0 2px white,0 0 0 3px #00856f; z-index:1; }
+
+#chart86.whole .fabric { overflow:hidden; padding:5px 22px; }
+#chart86.whole .fabric div { width:100%; max-width:calc(var(--cols) * 26px); }
+#chart86.whole .fabric i { flex:1 1 0; min-width:0; border:none; height:18px; box-shadow:inset -1px 0 #8886; }
+#chart86.whole .focus { outline:2px solid #00856f; z-index:1; }
+#chart86 .sequence { font-weight:700; font-size:18px; line-height:1.55; display:flex; flex-wrap:wrap; gap:0 10px; align-items:center; margin:6px 0; }
+#chart86 .sequence.fromRight { flex-direction:row-reverse; }
+#chart86 .sequence span { white-space:nowrap; }
+#chart86 .sequence span:first-child, #chart86 .rowStart { color:var(--wine); font:bold 20px/1 Arial,sans-serif; }
+#chart86 .rowStart { position:absolute; top:50%; transform:translateY(-50%); }
+#chart86 .rowStart.left { right:calc(100% + 2px); }
+#chart86 .rowStart.right { left:calc(100% + 2px); }

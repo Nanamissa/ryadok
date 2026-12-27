@@ -59,6 +59,7 @@ export function step(p, delta) {
     t.ReturnToPrevious = false;
     p.Selected--;
     before.Row--;
+    if(before.Charts?.length) before.ChartGroup=before.ChartRow=0;
     before.Accepted = 0;
     adjust(p);
     return true;
@@ -70,6 +71,7 @@ export function step(p, delta) {
     return true;
   }
   t.Row += delta;
+  if(t.Charts?.length) t.ChartGroup=t.ChartRow=0;
   t.Accepted = 0;
   t.Finished = false;
   adjust(p);

@@ -1,3 +1,4 @@
+import {lineFor} from './jacquard.js';
 import { id, uuid, adjust, valid } from './core.js';
 import { legacy, legacyRule } from './tonight.js';
 import { channel, transport, digest, fragments, collect } from './transport.js';
@@ -12,6 +13,10 @@ async function planVersion(p) {
       dependent = (old ? legacyRule(t) : r)?.RowsFrom != null;
     fields.push(t.Name, t.Key, t.Note, t.Page, t.Initial ?? 0, t.Expected ?? 0, +!!t.Manual, dependent ? 0 : t.Goal, +!!r);
     if (r) fields.push(r.RowsFrom, r.Offset ?? 0, r.FinishOn, r.MinRows ?? 0, r.SkipTo);
+    if(t.Charts?.length){
+      fields.push('chart86',t.Charts.length);
+      for(const c of t.Charts) fields.push(c.Name,c.First,c.Last,c.Repeat,+c.DoubleKnit,+c.Round,+c.Reverse,c.Palette,c.Cells);
+    }
     fields.push(t.Steps.length);
     for (const c of t.Steps) fields.push(c.At, c.Title, c.Amount, c.How, +!!c.Pause);
     fields.push(t.Cycles.length);
@@ -20,13 +25,58 @@ async function planVersion(p) {
   const data = fields.map(v => String(v ?? '')).map(s => s.length + ':' + s).join('');
   return (await digest(encoder.encode(data))).slice(0, 24);
 }
+// Same shape and tie-break as ProgressLink. An untouched default is not an edit.
+const tempoKeys=['StitchTempo','PairTempo'];
+function checked(slots){
+  if(slots==null) return null;
+  if(!Array.isArray(slots) || slots.length!==2 || slots.some(a=>!Array.isArray(a) ||
+      a.length && (a.length<2 || a.length>7 || !Number.isSafeInteger(a[0]) || a[0]<0 || a[0]>8640000000000000 ||
+      a.slice(1).some(x=>!Number.isInteger(x) || x<500 || x>30000)))) throw Error('Проверь темп вязания');
+  return slots;
+}
+export function tempos(p){
+  const slots=tempoKeys.map((key,i)=>{
+    const t=p[key];
+    if(!t) return [];
+    if(!Array.isArray(t.samples) || t.samples.length>5 || ![t.seconds,...t.samples].every(v=>Number.isFinite(v) && v>=.5 && v<=30)) throw Error('Проверь темп вязания');
+    if(!t.updated && !t.samples.length && t.seconds===(i?4:2)) return [];
+    return [t.updated??0,...[t.seconds,...t.samples].map(x=>Math.round(x*1000))];
+  });
+  return slots.some(a=>a.length)?checked(slots):null;
+}
+export function setTempos(p,slots){
+  checked(slots);
+  tempoKeys.forEach((key,i)=>{
+    const a=slots?.[i];
+    if(a?.length) p[key]={updated:a[0],seconds:a[1]/1000,samples:a.slice(2).map(x=>x/1000)};
+    else delete p[key];
+  });
+}
+export function mergeTempos(a,b){
+  checked(a);checked(b);
+  if(!a || !b) return a??b??null;
+  return a.map((x,i)=>{
+    const y=b[i];
+    if(!x.length || !y.length) return x.length?x:y;
+    if(x[0]!==y[0]) return x[0]>y[0]?x:y;
+    if(x.length!==y.length) return x.length>y.length?x:y;
+    const k=x.findIndex((v,j)=>v!==y[j]);
+    return k<0 || x[k]>y[k]?x:y;
+  });
+}
 export async function capture(p) {
   const names = p.Parts.map(t => t.Name).join('\n');
   return {
     plan: await planVersion(p),
     layout: (await digest(encoder.encode(names))).slice(0, 20),
+    tempo: tempos(p),
     part: p.Selected,
-    rows: p.Parts.map(t => [t.Row, t.Accepted || 0, (t.Finished ? 1 : 0) + (t.ReturnToPrevious ? 2 : 0)])
+    rows: p.Parts.map(t => {
+      const row=[t.Row,t.Accepted||0,(t.Finished?1:0)+(t.ReturnToPrevious?2:0)];
+      const pos=!t.Finished && t.Row<(t.Goal||999999) && lineFor(t)?.pos;
+      if(pos) row.push(pos);
+      return row;
+    })
   };
 }
 export const same = (a, b) => a?.layout === b?.layout && a?.part === b?.part && JSON.stringify(a?.rows) === JSON.stringify(b?.rows);
@@ -39,9 +89,15 @@ export function decide(base, phone, pc) {
 }
 export function apply(p, s) {
   if (!Number.isInteger(s.part) || !p.Parts[s.part] || !Array.isArray(s.rows) || s.rows.length !== p.Parts.length) throw Error('Проверь этапы');
+  if(s.tempo!=null) setTempos(p,s.tempo);
   s.rows.forEach((v, i) => {
-    if (!Array.isArray(v) || v.length !== 3 || !v.every(x => Number.isInteger(x) && x >= 0 && x <= 999999) || v[2] > 3) throw Error('Проверь ряды');
+    if (!Array.isArray(v) || ![3,4].includes(v.length) || !v.every(x => Number.isInteger(x) && x >= 0 && x <= 999999) || v[2] > 3) throw Error('Проверь ряды');
     const t = p.Parts[i];
+    if(v.length===4 && !lineFor(t,v[0]+1)?.runs[v[3]]) throw Error('Проверь группу жаккарда');
+    if(t.Charts?.length || v.length===4) {
+      t.ChartGroup=v[3]||0;
+      t.ChartRow=v.length===4?v[0]+1:0;
+    }
     t.Row = v[0];
     t.Accepted = v[1];
     t.Finished = !!(v[2] & 1);
@@ -338,16 +394,23 @@ export function progress({
           issues.push(issue);
           continue;
         }
-        if (how === 'send') out[k] = r.plan ? l : {
-          ...l,
-          plan: undefined
-        };else {
-          if (how === 'receive') {
-            apply(p, r);
-            changed = true;
-          }
-          base[k] = r;
+        const tempo=mergeTempos(l.tempo,r.tempo);
+        const pushTempo=Object.hasOwn(r,'tempo') && JSON.stringify(tempo)!==JSON.stringify(r.tempo);
+        const pullTempo=JSON.stringify(tempo)!==JSON.stringify(l.tempo);
+        if(how==='receive'){
+          apply(p,{...r,tempo});
+          changed=true;
+        }else if(pullTempo){
+          setTempos(p,tempo);
+          changed=true;
         }
+        if(how!=='send') base[k]=r;
+        if(pushTempo || how==='send') {
+          const selected=how==='receive'?r:l;
+          out[k]={...selected,tempo};
+          if(!r.plan) delete out[k].plan;
+        }
+
       }
       if (n !== epoch || m !== remote || rev !== read().seq) return;
       if (changed && !valid(book)) throw Error();

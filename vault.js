@@ -1,5 +1,5 @@
 import {channel, digest} from './transport.js';
-import {capture, apply} from './sync.js';
+import {capture, apply, tempos, setTempos, mergeTempos} from './sync.js';
 import {valid, uuid, stats, adjust} from './core.js';
 
 export function settings(address, token) {
@@ -113,8 +113,10 @@ export function stateClient(config,code) {
 }
 
 function clean(p) {
-  return {Name:p.Name, SyncId:p.SyncId, RowTrail:p.RowTrail??null, Selected:p.Selected, Pages:[], LastPage:1,
+  const out={Name:p.Name, SyncId:p.SyncId, RowTrail:p.RowTrail??null, Selected:p.Selected, Pages:[], LastPage:1,
     Upgraded:p.Upgraded, Parts:p.Parts.map(({Grid,OtherGrids,...part})=>part)};
+  setTempos(out,tempos(p));
+  return out;
 }
 function withLocalFiles(p,old) {
   const next = {...old,...clean(p)};
@@ -138,6 +140,7 @@ export async function combineRows(p,q) {
       [a,b].some((v,j)=>v.length<4 || v.length>67 || +v[1]+v.length-3!==[p,q][j].Parts[i].Row ||
         v.slice(3).some(k=>!/^[0-9a-f]{32}$/.test(k)))) return;
   const left=await capture(p), right=await capture(q);
+  delete left.tempo; delete right.tempo;
   left.rows[i][0]=right.rows[i][0]=0;
   if (JSON.stringify(left)!==JSON.stringify(right)) return;
   const ids=[...new Set([...b.slice(3),...a.slice(3)])];
@@ -171,7 +174,12 @@ export async function mergeVault(book,prefs,remote,base,choose) {
     if (!uuid(p.SyncId) || projects.has(p.SyncId)) throw Error('Проверь идентификаторы изделий');
     projects.set(p.SyncId,p);
   }
-  const version=async p=>p && digest(new TextEncoder().encode(JSON.stringify(await capture(p))+(p.RowTrail||'')));
+  const version=async p=>{
+    if(!p) return;
+    const snap=await capture(p);
+    delete snap.tempo;
+    return digest(new TextEncoder().encode(JSON.stringify(snap)+(p.RowTrail||'')));
+  };
   for (const [i,p] of next.Projects.entries()) {
     const q=projects.get(p.SyncId);
     const local=await version(p), cloud=await version(q);
@@ -197,6 +205,16 @@ export async function mergeVault(book,prefs,remote,base,choose) {
     pull=true;
   }
   if (!next.Projects.length) return null;
+  // Resolve timing separately, even when both devices have identical rows.
+  const cloudProjects=new Map((remote?.book.Projects||[]).map(p=>[p.SyncId,p]));
+  for(const p of next.Projects){
+    const here=book?.Projects.find(q=>q.SyncId===p.SyncId), there=cloudProjects.get(p.SyncId);
+    if(!here || !there) continue;
+    const a=tempos(here),b=tempos(there),merged=mergeTempos(a,b);
+    pull ||= JSON.stringify(a)!==JSON.stringify(merged);
+    push ||= JSON.stringify(b)!==JSON.stringify(merged);
+    setTempos(p,merged);
+  }
   const sound=(a,b)=>String(+!!a)+Number(!!b);
   const useRemote=take('sound','Уведомления',sound(prefs.tone,prefs.inc),remote && sound(remote.tone,remote.notices));
   const tone=useRemote?remote.tone:prefs.tone, notices=useRemote?remote.notices:prefs.inc;

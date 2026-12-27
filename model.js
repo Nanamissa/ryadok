@@ -1,3 +1,4 @@
+import {validCharts} from './jacquard.js';
 export const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (n, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + n.toString(16).padStart(2, '0')).join('');
 export function part(name) {
   return {
@@ -32,7 +33,7 @@ export function current(b) {
 export const uuid = x => typeof x === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(x);
 export function valid(b) {
   if (!b || !Array.isArray(b.Projects) || !b.Projects[b.Selected] || b.Projects.length > 500) return false;
-  return b.Projects.every(p => p && (!p.Asset || uuid(p.Asset)) && (!p.Pages || Array.isArray(p.Pages) && p.Pages.every(uuid)) && typeof p.Name === 'string' && Array.isArray(p.Parts) && p.Parts[p.Selected] && p.Parts.length <= 500 && p.Parts.every(t => t && typeof t.Name === 'string' && Number.isInteger(t.Initial ?? 0) && [t.Row, t.Goal].every(x => Number.isInteger(x) && x >= 0 && x <= 999999) && Array.isArray(t.Steps) && t.Steps.every(c => c && Number.isInteger(c.At) && c.At > 0) && Array.isArray(t.Cycles) && t.Cycles.every(c => c && Number.isInteger(c.Delta ?? 0) && [c.First, c.Every, c.Times].every(k => Number.isInteger(k) && k > 0 && k <= 999999))));
+  return b.Projects.every(p => p && (!p.Asset || uuid(p.Asset)) && (!p.Pages || Array.isArray(p.Pages) && p.Pages.every(uuid)) && typeof p.Name === 'string' && Array.isArray(p.Parts) && p.Parts[p.Selected] && p.Parts.length <= 500 && p.Parts.every(t => t && validCharts(t) && typeof t.Name === 'string' && Number.isInteger(t.Initial ?? 0) && [t.Row, t.Goal].every(x => Number.isInteger(x) && x >= 0 && x <= 999999) && Array.isArray(t.Steps) && t.Steps.every(c => c && Number.isInteger(c.At) && c.At > 0) && Array.isArray(t.Cycles) && t.Cycles.every(c => c && Number.isInteger(c.Delta ?? 0) && [c.First, c.Every, c.Times].every(k => Number.isInteger(k) && k > 0 && k <= 999999))));
 }
 export const done = (c, r) => r < c.First ? 0 : Math.min(c.Times, 1 + Math.floor((r - c.First) / c.Every));
 export const next = (c, r) => c.First + done(c, r) * c.Every;

@@ -67,7 +67,7 @@ function mergePlan(p, plan, progress) {
     Name: plan.Name,
     Parts: plan.Parts.map((t, i) => ({
       ...t,
-      Grid: p.Parts[i].Grid
+      Grid: p.Parts[i].Grid, OtherGrids: p.Parts[i].OtherGrids
     }))
   };
   try {
@@ -244,7 +244,7 @@ export function progress({
         if (!plans.has(k) && (!l || r.plan && l.plan !== r.plan && l.layout === r.layout)) need.push(k);
       }
       if (need.length && !m.active) {
-        status('Открой Рядок 8.3 на ПК');
+        status('Открой Рядок 8.4 на ПК');
         return;
       }
       if (need.length) {

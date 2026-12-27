@@ -371,7 +371,7 @@ pre {
   margin: 10px auto;
 }
 
-#canvas img {
+#canvas canvas, #canvas img {
   width: 100%;
   display: block;
   user-select: none;
@@ -533,3 +533,7 @@ dialog p {
   margin-bottom: 4px;
   color: #ffe4cd;
 }
+
+#canvas .rapport { position:absolute; pointer-events:none; box-shadow:inset 0 0 0 3px #30d9bf; z-index:1; }
+details summary { padding:14px 0; color:var(--wine); cursor:pointer; font-weight:600; }
+#shade { accent-color:var(--wine); }

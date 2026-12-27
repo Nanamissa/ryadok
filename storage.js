@@ -64,17 +64,32 @@ async function file(key, val) {
     tx.onabort = () => no(tx.error);
   });
 }
+let snapshotDay;
 function saveState(state, book, problem) {
   if (localStorage.getItem('ryadok8') !== original.get('ryadok8')) {
     file('backup', structuredClone(book)).catch(problem);
     throw Error('Закрой вторую вкладку и обнови страницу.');
   }
+  const previous = original.get('ryadok8');
   const seq = id();
   writeLocal('ryadok8', {
     ...state,
     seq
   });
   state.seq = seq;
+  if (previous && !blocked.has('ryadok8')) {
+    const day = Math.floor(Date.now()/86400000);
+    if (day !== snapshotDay) {
+      let old;
+      try { old=decode('ryadok8',previous).book; } catch { return; }
+      if (old) {
+        snapshotDay=day;
+        const key='daily-'+day%7;
+        file(key).then(last=>last?.day===day ? null : file(key,{day,book:old}))
+          .catch(()=>{snapshotDay=null; problem(Error('Автокопия не сохранена'));});
+      }
+    }
+  }
 }
 function attachmentKeys(b) {
   return new Set(b?.Projects?.flatMap(p => [p.Asset, ...(p.Pages || [])])?.filter(uuid));

@@ -1,8 +1,18 @@
 import { id, uuid } from './core.js';
 const encoder = new TextEncoder();
 export const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), b => b.toString(16).padStart(2, '0')).join('');
-const decode = s => Uint8Array.from(atob(s), x => x.charCodeAt(0));
-export async function channel(code) {
+export function decode(s) {
+  const raw = atob(s), bytes = new Uint8Array(raw.length);
+  for (let i=0; i<raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+export function encode(bytes) {
+  const chunks = [];
+  for (let i=0; i<bytes.length; i+=24576)
+    chunks.push(btoa(String.fromCharCode(...bytes.subarray(i,i+24576))));
+  return chunks.join('');
+}
+export async function channel(code, large = false) {
   if (!/^[A-Za-z0-9_-]{22}$/.test(code)) throw Error('Скопируй все 22 символа кода с ПК.');
   const bytes = decode(code.replaceAll('-', '+').replaceAll('_', '/') + '==');
   const key = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
@@ -15,11 +25,11 @@ export async function channel(code) {
         name: 'AES-GCM',
         iv
       }, key, encoder.encode(JSON.stringify(data))));
-      if (b.length > 2980) throw Error('Слишком много этапов');
-      return 'r8.' + btoa(String.fromCharCode(...iv, ...b));
+      if (!large && b.length > 2980) throw Error('Слишком много этапов');
+      return 'r8.' + encode(iv) + encode(b);
     },
     async open(text) {
-      if (typeof text !== 'string' || !text.startsWith('r8.') || text.length > 4096) throw Error();
+      if (typeof text !== 'string' || !text.startsWith('r8.') || text.length > (large ? 46000000 : 4096)) throw Error();
       const b = decode(text.slice(3));
       const plain = await crypto.subtle.decrypt({
         name: 'AES-GCM',

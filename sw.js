@@ -1,7 +1,7 @@
 const prefix = 'ryadok8:' + self.registration.scope + ':';
-const build = prefix + '8.3';
+const build = prefix + '8.4';
 const root = self.registration.scope;
-const assets = ['index.html', 'app.js', 'storage.js', 'ui.js', 'grid.js', 'scanner.js', 'jsQR.js', 'sync.js', 'transport.js', 'core.js', 'model.js', 'plan.js', 'tonight.js', 'import.js', 'voice.js', 'style.css', 'app.webmanifest', 'apple-touch-icon.png', 'icon.svg'].map(name => new URL(name, root).href);
+const assets = ['index.html', 'vault.js', 'pdf.min.mjs', 'pdf.worker.min.mjs', 'app.js', 'storage.js', 'ui.js', 'grid.js', 'scanner.js', 'jsQR.js', 'sync.js', 'transport.js', 'core.js', 'model.js', 'plan.js', 'tonight.js', 'import.js', 'voice.js', 'style.css', 'app.webmanifest', 'apple-touch-icon.png', 'icon.svg'].map(name => new URL(name, root).href);
 self.addEventListener('install', event => event.waitUntil(caches.open(build).then(cache => cache.addAll(assets.map(url => new Request(url, {
   cache: 'reload'
 }))))));

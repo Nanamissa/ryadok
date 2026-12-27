@@ -92,6 +92,7 @@ function popup(title, html) {
 function close() {
   stopScan();
   if (syncStatus === "Закрой редактор") sync81.schedule();
+  documentRequest++;
   modal.close();
   viewer = null;
   if (gridURL) {
@@ -132,6 +133,10 @@ function draw() {
   const early = events(p).find(([kind]) => kind === 'early');
   if (early && prefs.early) hint += '<div class="ahead">' + esc(early[1]) + '</div>';
   if (now.length && prefs.inc) hint = '<div class="due" role="status"><strong>Сейчас · ряд ' + at + '</strong>' + now.map(c => '<div>' + esc(c.Name) + '</div>').join('') + '</div>' + hint;
+  if (!ended(t) && now.length && prefs.inc) {
+    const upcoming = t.Cycles.filter(c => done(c, at) < c.Times).map(c => next(c, at));
+    if (upcoming.length && prefs.early) hint += '<small>Следующий повтор · ряд ' + Math.min(...upcoming) + '</small>';
+  }
   let rows = active.map(c => '<span>' + esc(c.Name) + ' · ' + done(c, t.Row) + ' из ' + c.Times + ' · ' + (now.includes(c) ? 'сейчас' : 'ряд ' + next(c, t.Row)) + '</span>').join('');
   $('#content').innerHTML = '<div class="card"><h1>' + esc(p.Name) + '</h1>' + btn('parts', esc(t.Name) + '  ▾', 'mint') + '<div class="kicker">' + (ended(t) ? 'Завершено' : 'Текущий ряд') + (t.Goal ? ' из ' + t.Goal : '') + '</div>' + btn('edit', at, at > 999 ? 'long' : 'plainNumber').replace('<button', '<button id="count"') + (t.Goal ? '<progress max="' + t.Goal + '" value="' + t.Row + '"></progress>' : '') + '<small>Провязано ' + t.Row + (live ? ' · ' + live + (live !== after ? ' → ' + after : '') + ' п.' : '') + '</small>' + hint + '<div class="actions">' + btn('minus', '−', 'rose') + btn(pause ? 'confirm' : ended(t) ? 'parts' : 'plus', pause ? 'Дальше' : ended(t) ? 'К деталям' : '+', 'wine') + '</div>' + btn('cycles', rows || '+ Добавить повтор', 'strip wide ' + (now.length ? 'warn' : 'mint')) + (t.Note ? btn('plan', 'Инструкция · стр. ' + esc(t.Page), 'plain') : '') + (!t.Goal && t.Note ? btn('finish', t.Finished ? 'Продолжить' : 'Завершить этап', 'wide rose') : '') + '</div>' + '<div class="notices">' + (!ready && (prefs.tone || prefs.say) ? btn('startAudio', 'Включить звук', 'green') : '') + '</div>' + btn('mic', mic ? esc(spoken) + ' · Стоп' : canMic ? 'Включить микрофон' : 'Как включить микрофон', 'wide ' + (mic ? 'wine' : 'green')).replace('<button', '<button id="voice"') + '<small id="screenInfo"></small>';
   $('[data-a=minus]').disabled = !canUndo;
@@ -215,7 +220,7 @@ async function restore(raw) {
     }
     p.Asset = keys.get(p.Asset) || null;
     p.Pages = (p.Pages || []).map(k => keys.get(k)).filter(Boolean);
-    if (!p.Asset && !p.Pages.length) for (const t of p.Parts) t.Grid = null;
+    if (!p.Asset && !p.Pages.length) for (const t of p.Parts) { t.Grid=null; t.OtherGrids=[]; }
   }
   const start = book?.Projects.length || 0;
   for (const q of b.Projects) add(q);
@@ -465,7 +470,7 @@ function attach(p) {
     p.Kind = f.type === 'application/pdf' ? 'pdf' : 'image';
     p.Pages = [];
     p.LastPage = 1;
-    for (let t of p.Parts) t.Grid = null;
+    for (let t of p.Parts) { t.Grid = null; t.OtherGrids = []; }
     changed();
     try {
       await removeUnused(replaced, () => book);
@@ -475,44 +480,119 @@ function attach(p) {
     await showDoc();
   });
 }
+let documentRequest = 0;
 async function showDoc(index) {
-  let [p, t] = current(book);
+  const [p, t] = current(book);
   if (!p) return action('list');
-  if (!p.Asset && !p.Pages?.length) return popup('PDF и схемы', '<p>Прикрепи PDF или фотографию схемы к изделию. Для разметки используй изображение ровной сетки.</p>' + btn('attach', 'Выбрать файл', 'wide wine'));
-  let pages = p.Pages?.length ? p.Pages : [p.Asset],
-    num = Math.max(1, Math.min(pages.length, index || t.Grid?.Page || p.LastPage || 1));
-  let pdf = p.Kind === 'pdf' && !p.Pages?.length;
-  let blob = await load(pages[num - 1]);
-  if (current(book)[1] !== t) return;
-  if (!pdf && p.LastPage !== num) {
-    p.LastPage = num;
-    changed();
+  if (!p.Asset && !p.Pages?.length) return popup('PDF и схемы', '<p>Прикрепи PDF или фотографию. На странице можно выделить несколько схем.</p>' + btn('attach', 'Выбрать файл', 'wide wine'));
+  const request = ++documentRequest;
+  const pages = p.Pages?.length ? p.Pages : [p.Asset];
+  const pdf = p.Kind === 'pdf' && !p.Pages?.length;
+  let num = Math.max(1, index || t.Grid?.Page || p.LastPage || 1);
+  if (!pdf) num = Math.min(num, pages.length);
+  const key = pages[pdf ? 0 : num - 1];
+  const blob = await load(key);
+  let pageCanvas, total = pages.length, failed = false;
+  if (pdf) {
+    let task;
+    try {
+      const library = await import('./pdf.min.mjs');
+      library.GlobalWorkerOptions.workerSrc = './pdf.worker.min.mjs';
+      task = library.getDocument({data: await blob.arrayBuffer(), isEvalSupported:false, useWasm:false});
+      const doc = await task.promise;
+      total = doc.numPages;
+      num = Math.min(num, total);
+      const page = await doc.getPage(num);
+      const size = page.getViewport({scale:1});
+      const viewport = page.getViewport({scale: Math.min(2100 / size.width, 3200 / size.height)});
+      pageCanvas = document.createElement('canvas');
+      pageCanvas.width = viewport.width;
+      pageCanvas.height = viewport.height;
+      await page.render({canvasContext:pageCanvas.getContext('2d'),viewport}).promise;
+    } catch { failed = true; }
+    finally { if (task) await task.destroy().catch(()=>{}); }
   }
+  if (request !== documentRequest || current(book)[1] !== t) return;
+  if (p.LastPage !== num) { p.LastPage = num; changed(); }
   if (gridURL) URL.revokeObjectURL(gridURL);
-  gridURL = URL.createObjectURL(new Blob([blob], {
-    type: pdf ? 'application/pdf' : blob.type === 'image/png' ? 'image/png' : 'image/jpeg'
-  }));
-  viewer = {
-    num,
-    pages,
-    scale: 1
-  };
-  popup(pdf ? 'Описание' : 'Схема · ' + num + ' / ' + pages.length, (pdf ? '<a class="pick wide" target="_blank" rel="noopener" href="' + gridURL + '">Открыть PDF целиком</a><iframe style="width:100%;height:39dvh;border:0" src="' + gridURL + '"></iframe>' : '<div class="line">' + btn('prev', '‹') + btn('zoomout', '−') + btn('zoomin', '＋') + btn('mark', 'Разметить', 'mint') + btn('nextpage', '›') + '</div><div class="scroll"><div id="canvas"><img src="' + gridURL + '"><i hidden></i></div></div>') + '<div class="line">' + btn('minus', '−', 'rose') + '<b id="readrow"></b>' + btn('plus', '+', 'wine') + '</div>' + btn('attach', 'Заменить файл', 'wide plain') + (t.Grid ? btn('unmark', 'Снять разметку', 'wide plain') : ''));
+  gridURL = URL.createObjectURL(new Blob([blob], {type: pdf ? 'application/pdf' : blob.type === 'image/png' ? 'image/png' : 'image/jpeg'}));
+  const positionKey = 'view84.' + key + '.' + num;
+  let pos = {};
+  try { pos = JSON.parse(localStorage.getItem(positionKey)) || {}; } catch {}
+  viewer = { num, pages, total, positionKey, scale: Math.max(1, Math.min(5, Number(pos.scale)||1)) };
+  const pageLink = pdf ? '<a class="pick wide" target="_blank" rel="noopener" href="' + gridURL + '">Открыть PDF целиком</a>' : '';
+  const tools = '<div class="line">' + (total > 1 ? btn('prev','‹') : '') + btn('zoomout','−') + btn('zoomin','＋') +
+    btn('mark', t.Grid ? 'Ещё схема' : 'Разметить', 'mint') + (total > 1 ? btn('nextpage','›') : '') + '</div>';
+  const surface = '<div class="scroll"><div id="canvas">' + (pdf ? '' : '<img alt="Схема" src="' + gridURL + '">') +
+    '<span class="rapport" hidden></span><i hidden></i></div></div>';
+  const list = (t.OtherGrids || []).map((g,i)=>btn('switchGrid','Стр. '+g.Page+' · с ряда '+g.First+' · '+g.Rows+' р.', 'wide mint',i)).join('');
+  const options = '<details><summary>Схемы и подсветка</summary>' + list +
+    '<label>Затемнение<input type="range" min="0" max="85" id="shade"></label>' +
+    '<label><input id="followRow" type="checkbox"> Следовать за рядом</label>' +
+    (t.Grid ? btn('unmark', 'Убрать выбранную схему', 'wide plain') : '') + '</details>';
+  popup((pdf ? 'Страница ' : 'Схема ') + num + ' / ' + total,
+    (failed ? '<p>Не удалось отобразить страницу. Открой оригинал PDF.</p>' : tools + surface) +
+    '<div class="line">' + btn('minus','−','rose') + '<b id="readrow"></b>' + btn('plus','+','wine') + '</div>' +
+    (failed ? '' : options) + pageLink + btn('attach','Заменить файл','wide plain'));
+  if (!failed) {
+    if (pageCanvas) $('#canvas').prepend(pageCanvas);
+    $('#shade').value = p.Shade ?? 45;
+    $('#followRow').checked = p.FollowRow !== false;
+    $('#shade').oninput = e => { p.Shade = Number(e.target.value); paintGrid(book,viewer,body); };
+    $('#shade').onchange = changed;
+    $('#followRow').onchange = e => { p.FollowRow = e.target.checked; changed(); paintGrid(book,viewer,body); };
+    const scroll = $('.scroll'), view = viewer;
+    view.remember = () => {
+      try { localStorage.setItem(positionKey, JSON.stringify({scale:view.scale,x:scroll.scrollLeft,y:scroll.scrollTop})); } catch {}
+    };
+    const restorePosition = () => {
+      if (viewer !== view) return;
+      scroll.scrollTo(pos.x || 0,pos.y || 0);
+      scroll.onscroll = view.remember;
+      paintGrid(book,view,body);
+    };
+    const image = $('#canvas img');
+    if (image && !image.complete) image.onload = restorePosition;
+    else requestAnimationFrame(restorePosition);
+  }
   paintGrid(book, viewer, body);
 }
 async function action(a, i) {
+  if (a==='vault') return vaultPanel();
+  if (a==='vaultOff') {
+    if (vaultBusy) throw Error('Дождись завершения обмена');
+    forgetVault();
+    startSync();
+    return syncPanel();
+  }
+  if (a==='sendFile' || a==='getFile') return vaultFile(a==='sendFile');
+  if (a==='daily') {
+    const days=[];
+    const day=Math.floor(Date.now()/86400000);
+    for(let d=day;d>day-7;d--) {
+      const item=await load('daily-'+d%7).catch(()=>null);
+      if(item?.day===d) days.push(btn('recoverDay',new Date(d*86400000).toLocaleDateString('ru-RU',{timeZone:'UTC'}),'wide mint',d));
+    }
+    return popup('Автокопии', '<p>Планы и ряды до первого изменения за день (UTC), без вложений. Восстановленные изделия добавятся к текущим.</p>'+(days.join('')||'Пока нет копий'));
+  }
+  if(a==='recoverDay') {
+    const item=await load('daily-'+i%7);
+    if(item.day===i && await restore(JSON.stringify(item))) { changed(); close(); }
+    return;
+  }
   if (a === 'scanQR') return scanQR();
   if (a === 'sync81') {
     if (mic) off();
     return syncPanel();
   }
   if (a === 'connect81') {
-    sync81.start();
+    startSync(true);
     return syncPanel();
   }
   if (a === 'unlink81') {
     if (!confirm('Сохранить ряды на телефоне и отключить обмен? Для отзыва кода нажми «Отвязать» на ПК.')) return;
     sync81.stop();
+    forgetVault();
     localStorage.removeItem('pair81');
     state.base = null;
     persist();
@@ -642,22 +722,32 @@ async function action(a, i) {
       btn('audio', 'Голос, звук и экран', 'wide mint') +
       install + '<h3>Резервные копии</h3>' +
       (book ? btn('download', 'Сохранить копию с файлами', 'wide wine') : '') +
+      btn('daily','Автокопии за неделю','wide plain') +
       btn('import', 'Восстановить из копии', 'wide mint') +
       '<small>Изделия из копии добавятся к текущим. Перед удалением приложения сохрани копию на устройстве.</small>' +
-      '<p class="sub">Рядок 8.3 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
+      '<p class="sub">Рядок 8.4 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
   }
   if (a === 'download') return backup();
   if (a === 'doc') return showDoc();
   if (a === 'attach') return attach(p);
-  if (a === 'unmark') {
-    t.Grid = null;
+  if (a === 'switchGrid') {
+    const [selected] = t.OtherGrids.splice(i,1);
+    if (t.Grid) t.OtherGrids.push(t.Grid);
+    t.Grid = selected;
     changed();
-    return showDoc(viewer.num);
+    return showDoc(selected.Page);
+  }
+  if (a === 'unmark') {
+    if (!confirm('Убрать разметку выбранной схемы?')) return;
+    t.Grid = t.OtherGrids?.shift() || null;
+    changed();
+    return showDoc(t.Grid?.Page || viewer.num);
   }
   if (a === 'mark') return mark(t, viewer, form, showDoc, problem);
   if (a === 'nextpage' || a === 'prev') return showDoc(viewer.num + (a === 'prev' ? -1 : 1));
   if (a === 'zoomin' || a === 'zoomout') {
     viewer.scale = Math.min(5, Math.max(1, viewer.scale + (a === 'zoomin' ? .5 : -.5)));
+    viewer.remember?.();
     return paintGrid(book, viewer, body);
   }
 }
@@ -692,6 +782,7 @@ let syncStatus = '',
 const sync81 = progress({
   read: () => state,
   status: value => {
+    if (value==='Синхронно') recordExchange();
     syncStatus = value;
     badge();
     if ($('#connection81')) {
@@ -757,8 +848,12 @@ function syncPanel() {
     if (diff) html += '<small>Провязано · телефон / ПК</small>' + diff;
     html += '<h3>' + esc(c.name) + '</h3><p>Прогресс различается. Какой вариант оставить для всего изделия?</p>' + btn('phone81', 'Телефон<br>' + label(c.phone), 'wide mint') + btn('pc81', 'Компьютер<br>' + label(c.pc), 'wide rose') + btn('download', 'Сохранить копию телефона', 'wide plain');
   }
-  html += '<p>Открой Рядок 8.3 на ПК. Новые изделия и изменения планов приходят с ПК. Ряды передаются в обе стороны. Если план изменён на телефоне, сохрани копию перед заменой. Файлы и разметка останутся на устройстве. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>';
+  html += '<p>Открой Рядок 8.4 на ПК. Новые изделия и изменения планов приходят с ПК. Ряды передаются в обе стороны. Если план изменён на телефоне, сохрани копию перед заменой. Файлы и разметка останутся на устройстве. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>';
   if (!enabled) html += '<p>На ПК нажми «Синхронизация с телефоном» → «Включить». Наведи камеру на QR-код в окне Рядка.</p>' + btn('scanQR', 'Сканировать QR-код', 'wide mint') + '<form id="pairform"><label>Личный код<input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="22 символа"></label><button class="wide wine">Подключить</button></form>';else html += btn('connect81', 'Сверить сейчас', 'wide mint') + btn('unlink81', 'Отключить на телефоне', 'wide plain');
+  const last=localStorage.getItem('lastExchange');
+  html+='<small>Последний обмен · '+esc(last||'ещё не было')+'</small>';
+  if(enabled) html+=btn('vault','Облако WebDAV','wide mint');
+  if(localStorage.getItem('vault84')) return popup('Синхронизация',html+'<small>Обмен через свой сервер, пока приложение открыто. При конфликте нажми «Сверить сейчас».</small>');
   popup('Синхронизация с ПК', html + '<small>Через публичные тестовые серверы EMQX и shiftr.io передаются зашифрованные планы, названия, заметки и прогресс. Сервисы видят IP и время обмена. PDF, фотографии и звук остаются на устройстве. Код даёт доступ к изменению рядов, храни его в тайне.</small>');
   if (!enabled) $('#pairform').onsubmit = async e => {
     e.preventDefault();
@@ -768,24 +863,151 @@ function syncPanel() {
       localStorage.setItem('pair81', key);
       state.base = {};
       persist();
-      sync81.start();
+      startSync();
       syncPanel();
     } catch (err) {
       problem(err);
     }
   };
 }
-window.addEventListener('online', () => sync81.start());
-window.addEventListener('offline', () => sync81.start());
+import {settings, exchange, mergeVault} from './vault.js';
+import {encode,decode as decodeBytes} from './transport.js';
+let vaultBusy=false, vaultTimer;
+function recordExchange() {
+  try { localStorage.setItem('lastExchange',new Date().toLocaleString('ru-RU')); } catch {}
+}
+function forgetVault() {
+  localStorage.removeItem('vault84');
+  localStorage.removeItem('vaultBase');
+  clearTimeout(vaultTimer);
+}
+function vaultPanel() {
+  const config=JSON.parse(localStorage.getItem('vault84')||'null');
+  popup('Облако WebDAV','<p>Планы, ряды и уведомления будут сверяться каждые 20 секунд через твой сервер. Для двух устройств нужен один код привязки.</p>'+
+    '<form id="cloudForm"><label>HTTPS-адрес сервера Рядка<input name="address" type="url" required></label>'+
+    '<label>Токен сервера, не пароль диска<input name="token" autocomplete="off" type="password" required></label>'+
+    '<small>Токен сохранится в этом браузере.</small><button class="wide wine">Подключить</button></form>'+
+    (config?btn('vaultOff','Вернуться к прямому обмену','wide plain')+
+    (book?'<h3>'+esc(current(book)[0].Name)+'</h3><small>PDF, JPEG или PNG до 24 МБ</small>'+btn('sendFile','Отправить файл','wide mint')+btn('getFile','Получить файл','wide mint'):''):''));
+  const form=$('#cloudForm');
+  form.elements.address.value=config?.address||'';
+  form.elements.token.value=config?.token||'';
+  form.onsubmit=e=>{
+    e.preventDefault();
+    try {
+      if(vaultBusy) throw Error('Дождись завершения обмена');
+      const cfg=settings(form.elements.address.value.trim(),form.elements.token.value.trim());
+      localStorage.removeItem('vaultBase');
+      localStorage.setItem('vault84',JSON.stringify(cfg));
+      startSync(true);
+      syncPanel();
+    } catch(err) { problem(err); }
+  };
+}
+async function vaultFile(send) {
+  if(vaultBusy) throw Error('Дождись завершения обмена');
+  const [p]=current(book), name='file-'+p.SyncId;
+  const raw=localStorage.getItem('vault84'), code=localStorage.getItem('pair81');
+  const config=JSON.parse(raw);
+  const check=()=>{
+    if(current(book)[0]!==p || raw!==localStorage.getItem('vault84') || code!==localStorage.getItem('pair81')) throw Error('Подключение или изделие изменилось');
+  };
+  vaultBusy=true;
+  try {
+    const types={pdf:'application/pdf',png:'image/png',jpg:'image/jpeg'};
+    const {etag,data}=await exchange(config,code,name);
+    check();
+    if(send) {
+      if(!p.Asset) throw Error('Сначала прикрепи файл');
+      const blob=await load(p.Asset);
+      const kind=Object.keys(types).find(k=>types[k]===blob.type);
+      if(!kind || blob.size>24000000) throw Error('Нужен PDF, PNG или JPEG до 24 МБ');
+      if(!confirm('Отправить файл в облако и заменить прежнюю копию?')) return;
+      const bytes=new Uint8Array(await blob.arrayBuffer());
+      check();
+      await exchange(config,code,name,{id:name,kind,data:encode(bytes)},etag);
+    } else {
+      if(!data || !Object.hasOwn(types,data.kind)) throw Error('Нет подходящего файла');
+      const bytes=decodeBytes(data.data);
+      if(bytes.length>24000000) throw Error('Слишком большой файл');
+      if(!confirm('Прикрепить файл из облака и снять старую разметку?')) return;
+      const replaced=attachmentKeys({Projects:[p]});
+      const key=await upload(new Blob([bytes],{type:types[data.kind]}));
+      check();
+      Object.assign(p,{Asset:key,Pages:[],Kind:data.kind==='pdf'?'pdf':'image',LastPage:1});
+      for(const t of p.Parts){t.Grid=null;t.OtherGrids=[];}
+      changed();
+      await removeUnused(replaced,()=>book);
+    }
+    close();
+    notify(send?'Файл отправлен':'Файл прикреплён');
+  } finally { vaultBusy=false; }
+}
+function cloudStatus(text) {
+  syncStatus=text;
+  badge();
+  if($('#connection81')) $('#connection81').textContent=text;
+}
+async function vaultTick(raw,manual) {
+  const code=localStorage.getItem('pair81'), seq=state.seq;
+  const active=()=>raw===localStorage.getItem('vault84') && code===localStorage.getItem('pair81');
+  const ready=()=>active() && seq===state.seq && !document.hidden && (!modal.open || $('#connection81'));
+  if(vaultBusy || !ready()) return;
+  vaultBusy=true;
+  try {
+    const cfg=JSON.parse(raw);
+    const {etag,data}=await exchange(cfg,code,'state');
+    if(!ready()) return;
+    const base=JSON.parse(localStorage.getItem('vaultBase')||'{}');
+    const result=await mergeVault(book,prefs,data,base,label=>{
+      if(!manual || !ready()) throw Error('Разные версии · сверить');
+      if(confirm(label+' · оставить версию телефона?')) return true;
+      if(confirm(label+' · принять версию облака?')) return false;
+      throw Error('Сверка отменена');
+    });
+    if(!ready()) return;
+    if(!result) return cloudStatus('Добавь изделие');
+    if(result.pull) {
+      book=result.next;
+      changed();
+      Object.assign(prefs,{tone:result.tone,inc:result.notices});
+      savePrefs();
+      draw();
+    }
+    if(result.upload) await exchange(cfg,code,'state',result.upload,etag);
+    if(!active()) return;
+    localStorage.setItem('vaultBase',JSON.stringify(result.versions));
+    recordExchange();
+    cloudStatus('Синхронно');
+  } catch(e) {
+    if(active()) cloudStatus(/^(Разные версии|Сверка отменена)/.test(e.message)?e.message:'Проверь облако');
+  } finally { vaultBusy=false; }
+}
+function startSync(manual=false) {
+  clearTimeout(vaultTimer);
+  const raw=localStorage.getItem('vault84');
+  if(!raw) return sync81.start();
+  sync81.stop();
+  cloudStatus('WebDAV');
+  const poll=()=>{
+    if(raw!==localStorage.getItem('vault84')) return;
+    vaultTimer=setTimeout(poll,20000);
+    vaultTick(raw,manual);
+    manual=false;
+  };
+  poll();
+}
+window.addEventListener('online', () => startSync());
+window.addEventListener('offline', () => startSync());
 window.addEventListener('pagehide', () => sync81.stop());
 window.addEventListener('pageshow', e => {
-  if (e.persisted) sync81.start();
+  if (e.persisted) startSync();
 });
 window.addEventListener('storage', e => {
-  if (e.key === 'pair81') sync81.start();
+  if (e.key === 'pair81' || e.key==='vault84') startSync();
 });
-document.addEventListener('visibilitychange', () => document.hidden ? sync81.stop() : sync81.start());
-sync81.start();
+document.addEventListener('visibilitychange', () => document.hidden ? sync81.stop() : startSync());
+startSync();
 draw();
 wake();
 if (recovery.length) notify(recovery.join(' '));

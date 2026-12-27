@@ -2,7 +2,7 @@ import { current, ended, stats, row } from './core.js';
 import { $ } from './ui.js';
 export function paintGrid(book, viewer, body) {
   if (!viewer || !$('#readrow')) return;
-  let [, t] = current(book),
+  let [p, t] = current(book),
     {
       at,
       pause
@@ -19,6 +19,10 @@ export function paintGrid(book, viewer, body) {
   if (!band) return;
   canvas.style.width = viewer.scale * 100 + '%';
   band.hidden = true;
+  const repeat = $('#canvas .rapport');
+  repeat.hidden = true;
+  canvas.style.overflow = 'hidden';
+  band.style.boxShadow = '0 0 0 100vmax rgba(27,18,24,' + ((p.Shade ?? 45)/100) + ')';
   if (!g || g.Page !== viewer.num || at < g.First || ended(t) || !g.Loop && at - g.First >= g.Rows) return;
   let i = (at - g.First) % g.Rows;
   $('#readrow').textContent += ' · ' + (i + 1) + '/' + g.Rows + (g.Round || (at - g.First) % 2 === 0 ? ' ←' : ' →');
@@ -29,7 +33,17 @@ export function paintGrid(book, viewer, body) {
     height: 100 * g.H / g.Rows + '%'
   });
   band.hidden = false;
-  requestAnimationFrame(() => band.scrollIntoView({
+  if (g.RepeatRows > 0) {
+    const start = Math.floor(i / g.RepeatRows) * g.RepeatRows;
+    const length = Math.min(g.RepeatRows, g.Rows - start);
+    Object.assign(repeat.style, {
+      left: band.style.left, width: band.style.width,
+      top: 100 * (g.Y + g.H * (g.Top ? start : g.Rows-start-length) / g.Rows) + '%',
+      height: 100 * g.H * length / g.Rows + '%'
+    });
+    repeat.hidden = false;
+  }
+  if (p.FollowRow !== false) requestAnimationFrame(() => band.scrollIntoView({
     block: 'nearest',
     inline: 'nearest'
   }));
@@ -38,6 +52,8 @@ export function mark(t, viewer, form, showDoc, problem) {
   const c = $('#canvas'),
     band = $('#canvas i');
   $('#problem').textContent = 'Проведи по диагонали сетки, от угла до угла.';
+  band.style.boxShadow = 'none';
+  $('#canvas .rapport').hidden = true;
   c.style.touchAction = 'none';
   c.oncontextmenu = e => e.preventDefault();
   function point(e) {
@@ -69,11 +85,13 @@ export function mark(t, viewer, form, showDoc, problem) {
       c.onpointermove = null;
       if (!r || r.W < .02 || r.H < .02) return;
       let num = viewer.num;
-      form('Разметка', [['Строк в сетке', 12, 'number', 1, 1000], ['Начать с ряда', row(t), 'number']], (Rows, First) => {
+      form('Разметка', [['Строк в сетке', 12, 'number', 1, 1000], ['Начать с ряда', row(t), 'number'], ['Раппорт, рядов (0 — нет)',0,'number',0,1000]], (Rows, First, RepeatRows) => {
+        if (t.Grid) (t.OtherGrids ??= []).push(t.Grid);
         t.Grid = {
           ...r,
           Rows,
           First,
+          RepeatRows: Math.min(Rows,RepeatRows),
           Page: num,
           Loop: $('#loop').checked,
           Top: $('#top').checked,

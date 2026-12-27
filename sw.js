@@ -1,10 +1,15 @@
 const prefix = 'ryadok8:' + self.registration.scope + ':';
-const build = prefix + '8.4';
+const build = prefix + '8.4.1';
 const root = self.registration.scope;
 const assets = ['index.html', 'vault.js', 'pdf.min.mjs', 'pdf.worker.min.mjs', 'app.js', 'storage.js', 'ui.js', 'grid.js', 'scanner.js', 'jsQR.js', 'sync.js', 'transport.js', 'core.js', 'model.js', 'plan.js', 'tonight.js', 'import.js', 'voice.js', 'style.css', 'app.webmanifest', 'apple-touch-icon.png', 'icon.svg'].map(name => new URL(name, root).href);
-self.addEventListener('install', event => event.waitUntil(caches.open(build).then(cache => cache.addAll(assets.map(url => new Request(url, {
-  cache: 'reload'
-}))))));
+self.addEventListener('install', event => event.waitUntil((async () => {
+  const cache = await caches.open(build);
+  await Promise.all(assets.map(async url => {
+    const response = await fetch(url + '?release=8.4.1', {cache:'no-store'});
+    if (!response.ok) throw Error('Не загружен ' + url);
+    await cache.put(url, response);
+  }));
+})()));
 self.addEventListener('activate', event => event.waitUntil((async () => {
   for (const key of await caches.keys()) if (key.startsWith(prefix) && key !== build) await caches.delete(key);
   await self.clients.claim();

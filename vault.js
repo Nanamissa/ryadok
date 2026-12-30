@@ -63,19 +63,20 @@ export async function expandDelta(base, delta, origin) {
 export function stateClient(config,code) {
   const {address,token}=settings(config.address,config.token);
   const wire=channel(code,true);
-  let cache;
+  let cache,writtenTag;
   function request(path,headers={},body,signal=AbortSignal.timeout(90000)) {
     return fetch(address+'/'+path,{method:body?'PUT':'GET',body,signal,credentials:'omit',
       cache:'no-store',redirect:'error',headers:{Authorization:'Bearer '+token,'X-Ryadok':'phone',...headers}});
   }
   return {
-    async read() {
-      const headers=cache?{'If-None-Match':cache.etag,'X-Base':cache.origin}:{};
-      const response=await request('state',headers);
+    get lastWrite(){return writtenTag;},
+    async read(full=false,signal) {
+      const headers=!full && cache?{'If-None-Match':cache.etag,'X-Base':cache.origin}:{};
+      const response=await request('state',headers,undefined,signal);
       const etag=response.headers.get('etag');
       if(response.status===404 && etag==='"empty"') {cache=null; return {etag};}
       const fast=response.headers.get('x-delta')==='1';
-      if(response.status===304 && cache && cache.etag===etag) {
+      if(!full && response.status===304 && cache && cache.etag===etag) {
         cache.fast=fast;
         return cache;
       }
@@ -99,6 +100,7 @@ export function stateClient(config,code) {
       if(!response.ok) throw Error('Запись не удалась');
       const next=response.headers.get('etag');
       if(!next) throw Error('Нет версии');
+      writtenTag=next;
       cache=delta?{...cache,data:value,etag:next}:{etag:next,data:value,base:value,
         origin:await digest(new TextEncoder().encode(cipher)),fast:false};
     },
@@ -158,6 +160,7 @@ export async function mergeVault(book,prefs,remote,base,choose) {
   if (remote && (!valid(remote.book) || typeof remote.tone!=='boolean' || typeof remote.notices!=='boolean'))
     throw Error('Повреждённая копия');
   const next=structuredClone(book || {Projects:[],Selected:0});
+  if(!next.Projects.length && remote?.book.Projects[remote.book.Selected]) next.Selected=remote.book.Selected;
   const versions={};
   let push=false, pull=false;
   function take(key,label,local,cloud,decrease=false) {
@@ -221,3 +224,4 @@ export async function mergeVault(book,prefs,remote,base,choose) {
   return {next,pull,versions,tone,notices,upload:push?{id:'state',tone,notices,
     book:{Selected:next.Selected,Projects:next.Projects.map(clean)}}:null};
 }
+

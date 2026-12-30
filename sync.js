@@ -138,7 +138,7 @@ export function progress({
   commit,
   status
 }) {
-  let partial,
+  let heartbeat,partial,
     incoming,
     wire,
     ws,
@@ -161,6 +161,7 @@ export function progress({
   function stop() {
     partial = incoming = null;
     epoch++;
+    clearTimeout(heartbeat);
     clearTimeout(probe);
     clearTimeout(queued);
     clearTimeout(backoff);
@@ -433,6 +434,10 @@ export function progress({
         });
       } else {
         sent = {};
+        clearTimeout(heartbeat);
+        if(!issues.length) heartbeat=setTimeout(()=>{
+          if(n===epoch && active() && remote===m && !incoming && !partial && !conflicts.length) hello();
+        },30000);
         const first = issues[0];
         status(first ? first.blocked || (first.plan ? 'Планы различаются' : 'Выбери прогресс') : !shared ? 'Нет общих изделий' : shared < book.Projects.length ? 'Часть синхронна' : rowsOnly ? 'Только ряды · обнови ПК' : 'Синхронно');
       }
@@ -526,3 +531,4 @@ export function progress({
     issue: () => conflicts[0]
   };
 }
+

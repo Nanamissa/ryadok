@@ -2,18 +2,18 @@
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Обновление Рядка</title>
 <style>body{background:#f9f5ef;color:#402537;max-width:28rem;margin:10vh auto;padding:1.6rem;font:18px/1.5 system-ui}a{color:#81264a;font-weight:bold}</style>
-<h1>Рядок 8.6.7</h1>
+<h1>Рядок 8.6.8</h1>
 <p id="info" role="status">Загружаю обновление… Изделия останутся на устройстве.</p>
 <a href="./">Открыть Рядок</a>
 <script>
 const info=document.getElementById('info');
 async function update() {
-  const registration=await navigator.serviceWorker.register('./sw.js?release=8.6.7',{updateViaCache:'none'});
+  const registration=await navigator.serviceWorker.register('./sw.js?release=8.6.8',{updateViaCache:'none'});
   const worker=registration.installing || registration.waiting || registration.active;
   function report() {
     if(worker.state==='installed') {
       info.textContent='Обновление загружено. Активирую…';
-      worker.postMessage('activate-8.6.7');
+      worker.postMessage('activate-8.6.8');
     }
     if(worker.state==='activated') info.textContent='Обновление готово. Можно открыть приложение.';
   }
@@ -25,3 +25,4 @@ async function update() {
 }
 update().catch(()=>info.textContent='Обновление недоступно. Проверь подключение и открой страницу снова.');
 </script></html>
+

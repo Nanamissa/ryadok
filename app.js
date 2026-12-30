@@ -175,7 +175,7 @@ function changed() {
 }
 function badge() {
   $('#sync').textContent = syncStatus || (offline ? 'Готово офлайн' : 'Локально');
-  $('#sync').className = (syncStatus ? syncStatus === 'Синхронно' : offline) ? '' : 'warn';
+  $('#sync').className = (syncStatus ? ['Синхронно','В облаке'].includes(syncStatus) : offline) ? '' : 'warn';
 }
 function popup(title, html) {
   if(pacing && !pacing.paused) pausePacing();
@@ -190,6 +190,8 @@ function close() {
   if (syncStatus === "Закрой редактор") sync81.schedule();
   documentRequest++;
   modal.close();
+  if (vaultClient && !applyingCloud && !document.hidden && vaultDeferred) queueVault(0);
+  vaultDeferred=false;
   viewer = null;
   if (gridURL) {
     URL.revokeObjectURL(gridURL);
@@ -809,7 +811,7 @@ async function action(a, i) {
   }
   if (a === 'close') return close();
   if (a === 'list' && mic) off();
-  if (a === 'list') return popup('Изделия', (book?.Projects || []).map((q, j) => btn('pick', esc(q.Name) + '<small>' + esc(q.Parts[q.Selected].Name) + ' · ряд ' + row(q.Parts[q.Selected]) + '</small>', 'entry wide ' + (q === p ? 'active' : ''), j)).join('') + btn('new', '+ Новое изделие', 'wide wine') + btn('import', 'Открыть план или копию', 'wide mint') + conversionButton());
+  if (a === 'list') return popup('Изделия', '<span hidden id="projectList"></span>'+ (book?.Projects || []).map((q, j) => btn('pick', esc(q.Name) + '<small>' + esc(q.Parts[q.Selected].Name) + ' · ряд ' + row(q.Parts[q.Selected]) + '</small>', 'entry wide ' + (q === p ? 'active' : ''), j)).join('') + btn('new', '+ Новое изделие', 'wide wine') + btn('import', 'Открыть план или копию', 'wide mint') + conversionButton());
   if (a === 'terms') return popup('Сокращения', '<p>ЛС · лицевая сторона<br>ИС · изнаночная сторона<br>лиц. · лицевая петля<br>изн. · изнаночная петля<br>п. · петля<br>р. · ряд<br>ДП · двойная петля в укороченном ряду<br>лпз · провязать лицевой за переднюю и заднюю стенки одной петли<br>П1Л / П1П · прибавка с наклоном влево / вправо</p>' + btn('doc', 'Открыть описание', 'wide mint'));
   if (a === 'new') return form('Новое изделие', [['Название', ''], ['Первая деталь', 'Корпус']], (name, d) => add(project(name, d)));
   if (a === 'pick') {
@@ -817,7 +819,7 @@ async function action(a, i) {
     close();
     return changed();
   }
-  if (a === 'parts') return popup('Детали', p.Parts.map((u, j) => btn('go', esc(u.Name) + '<small>' + (ended(u) ? 'Завершено' : 'Ряд ' + row(u) + (u.Goal ? ' из ' + u.Goal : '')) + '</small>', 'wide entry ' + (u === t ? 'active' : ''), j)).join('') + btn('newpart', '+ Деталь', 'wide wine') + btn('rename', 'Изменить названия', 'wide plain'));
+  if (a === 'parts') return popup('Детали', '<span hidden id="partList"></span>'+ p.Parts.map((u, j) => btn('go', esc(u.Name) + '<small>' + (ended(u) ? 'Завершено' : 'Ряд ' + row(u) + (u.Goal ? ' из ' + u.Goal : '')) + '</small>', 'wide entry ' + (u === t ? 'active' : ''), j)).join('') + btn('newpart', '+ Деталь', 'wide wine') + btn('rename', 'Изменить названия', 'wide plain'));
   if (a === 'newpart') return form('Новая деталь', [['Название', '']], name => p.Selected = p.Parts.push(part(name)) - 1);
   if (a === 'rename') return form('Названия', [['Изделие', p.Name], ['Деталь', t.Name]], (x, y) => {
     p.Name = x;
@@ -930,7 +932,7 @@ async function action(a, i) {
       btn('daily','Автокопии за неделю','wide plain') +
       btn('import', 'Восстановить из копии', 'wide mint') +
       '<small>Изделия из копии добавятся к текущим. Перед удалением приложения сохрани копию на устройстве.</small>' +
-      '<p class="sub">Рядок 8.6.7 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
+      '<p class="sub">Рядок 8.6.8 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
   }
   if (a === 'download') return backup();
   if (a === 'doc') return showDoc();
@@ -1013,7 +1015,7 @@ const sync81 = progress({
     }
   },
   commit: (next, base, changedRows) => {
-    if (changedRows && modal.open && !viewer && !$('#connection81') && !body.querySelector?.('[data-a=sync81]')) throw Error("Редактирование");
+    if (changedRows && modal.open && !listsOpen() && !viewer && !$('#connection81') && !body.querySelector?.('[data-a=sync81]')) throw Error("Редактирование");
     const previous = state,
       old = book;
     state = {
@@ -1029,6 +1031,7 @@ const sync81 = progress({
     }
     if (!changedRows) return;
     book = next;
+    refreshList();
     const [p, t] = current(book),
       [q, u] = current(old);
     if (!q) {
@@ -1076,12 +1079,14 @@ function syncPanel() {
   html += '<p>Открой Рядок 8.6.5 на ПК. Новые изделия и изменения планов приходят с ПК. Ряды, группы жаккарда и темп каждого изделия передаются в обе стороны. Если план изменён на телефоне, сохрани копию перед заменой. Файлы и разметка останутся на устройстве. Если ПК выключен, прогресс останется здесь до следующей встречи устройств.</p>';
   if (!enabled) html += '<p>На ПК нажми «Синхронизация с телефоном» → «Включить». Наведи камеру на QR-код в окне Рядка.</p>' + btn('scanQR', 'Сканировать QR-код', 'wide mint') + '<form id="pairform"><label>Личный код<input name="key" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="22 символа"></label><button class="wide wine">Подключить</button></form>';else html += btn('connect81', 'Сверить сейчас', 'wide mint') + btn('unlink81', 'Отключить на телефоне', 'wide plain');
   const last=localStorage.getItem('lastExchange');
-  html+='<small>Последний обмен · '+esc(last||'ещё не было')+'</small>';
+  html+='<small id="lastSync">Последний обмен · '+esc(last||'ещё не было')+'</small>';
   if(enabled) html+=btn('vault','Облако WebDAV','wide mint');
   if(localStorage.getItem('vault84')) return popup('Синхронизация',
     '<div class="ahead" id="connection81">'+esc(syncStatus||'WebDAV')+'</div>'+
-    '<small>Последний обмен · '+esc(last||'ещё не было')+'</small>'+
-    btn('connect81','Сверить сейчас','wide mint')+btn('vault','Облако WebDAV','wide mint')+btn('unlink81','Отключить на телефоне','wide plain')+'<small>Обмен через свой сервер, пока приложение открыто. При конфликте нажми «Сверить сейчас».</small>');
+    '<small id="lastSync">Последний обмен · '+esc(last||'ещё не было')+'</small>'+
+    '<p id="lastRow">'+esc(syncRows())+'</p>'+
+    btn('connect81','Сверить сейчас','wide mint')+btn('vault','Облако WebDAV','wide mint')+btn('unlink81','Отключить на телефоне','wide plain')+'<small>«В облаке» означает, что телефон сверился с сервером. Если ряд старый, проверь отправку с ПК. При конфликте нажми «Сверить сейчас».</small>');
+  if(enabled)html+='<p id="lastRow">'+esc(syncRows())+'</p>';
   popup('Синхронизация с ПК', html + '<small>Через публичные тестовые серверы EMQX и shiftr.io передаются зашифрованные планы, названия, заметки и прогресс. Сервисы видят IP и время обмена. PDF, фотографии и звук остаются на устройстве. Код даёт доступ к изменению рядов, храни его в тайне.</small>');
   if (!enabled) $('#pairform').onsubmit = async e => {
     e.preventDefault();
@@ -1100,6 +1105,16 @@ function syncPanel() {
 }
 import {settings, exchange, mergeVault, stateClient} from './vault.js';
 import {encode,decode as decodeBytes} from './transport.js';
+function listsOpen(){
+  return modal.open && ($('#projectList') || $('#partList'));
+}
+function refreshList(){
+  if(!listsOpen())return;
+  const offset=body.scrollTop;
+  action($('#projectList')?'list':'parts').catch(problem);
+  body.scrollTop=offset;
+}
+let vaultRead,vaultDeferred=false;
 let vaultBusy=false, vaultTimer, vaultClient, vaultWatch, applyingCloud=false, pendingManual=false;
 function queueVault(delay=300,manual=false) {
   if(applyingCloud || !vaultClient) return;
@@ -1112,6 +1127,8 @@ function queueVault(delay=300,manual=false) {
 function stopVault() {
   clearTimeout(vaultTimer);
   vaultWatch?.abort();
+  vaultRead?.abort();
+  vaultTimer=vaultWatch=null;
   vaultClient=null;
   pendingManual=false;
 }
@@ -1137,7 +1154,15 @@ async function runVault() {
   } finally {clearTimeout(timeout);}
 }
 function recordExchange() {
-  try { localStorage.setItem('lastExchange',new Date().toLocaleString('ru-RU')); } catch {}
+  const time=new Date().toLocaleString('ru-RU');
+  try { localStorage.setItem('lastExchange',time); } catch {}
+  if($('#lastSync')) $('#lastSync').textContent='Последний обмен · '+time;
+  if($('#lastRow')) $('#lastRow').textContent=syncRows();
+}
+function syncRows(){
+  const [p,t]=current(book);
+  return t ? p.Name+' · '+t.Name+' · провязано '+t.Row+(ended(t)?' · завершено':' · текущий ряд '+row(t)) : '';
+
 }
 function forgetVault() {
   localStorage.removeItem('vault84');
@@ -1214,12 +1239,18 @@ function cloudStatus(text) {
 async function vaultTick(client,manual) {
   const seq=state.seq;
   const ready=()=>client===vaultClient && seq===state.seq && !document.hidden &&
-    (!modal.open || $('#connection81') || (viewer && $('#canvas') && !$('#canvas').onpointerdown));
-  if(!ready()) {queueVault(1500);return;}
+    (!modal.open || listsOpen() || $('#connection81') || body.querySelector('[data-a=sync81]') || (viewer && $('#canvas') && !$('#canvas').onpointerdown));
+  if(!ready()) {vaultDeferred=true;queueVault(1500,manual);return;}
+  vaultDeferred=false;
   vaultBusy=true;
   try {
-    const {etag,data}=await client.read();
-    if(!ready()) {if(client===vaultClient) queueVault(150);return;}
+    const read=vaultRead=new AbortController();
+    const deadline=setTimeout(()=>read.abort(),90000);
+    let response;
+    try{ response=await client.read(manual,read.signal); }
+    finally{clearTimeout(deadline);if(vaultRead===read)vaultRead=null;}
+    const {etag,data}=response;
+    if(!ready()) {if(client===vaultClient) queueVault(150,manual);return;}
     const base=JSON.parse(localStorage.getItem('vaultBase')||'{}');
     const result=await mergeVault(book,prefs,data,base,label=>{
       if(!manual || !ready()) throw Error('Разные версии · сверить');
@@ -1227,7 +1258,7 @@ async function vaultTick(client,manual) {
       if(confirm(label+' · принять версию облака?')) return false;
       throw Error('Сверка отменена');
     });
-    if(!ready()) {if(client===vaultClient) queueVault(150);return;}
+    if(!ready()) {if(client===vaultClient) queueVault(150,manual);return;}
     if(!result) return cloudStatus('Добавь изделие');
     if(result.pull) {
       applyingCloud=true;
@@ -1235,6 +1266,7 @@ async function vaultTick(client,manual) {
         const previous=current(book)[0];
         book=result.next;
         changed();
+        refreshList();
         Object.assign(prefs,{tone:result.tone,inc:result.notices});
         savePrefs();
         draw();
@@ -1245,14 +1277,25 @@ async function vaultTick(client,manual) {
       } finally {applyingCloud=false;}
     }
     const saved=state.seq;
-    if(result.upload) await client.write(result.upload,etag);
+    if(result.upload) {
+      await client.write(result.upload,etag);
+      if(client!==vaultClient)return;
+      if(manual){
+        const confirmed=await client.read(true);
+        if(confirmed.etag!==client.lastWrite)throw Error('Повторить сверку');
+      }
+    }
     if(client!==vaultClient) return;
     localStorage.setItem('vaultBase',JSON.stringify(result.versions));
-    recordExchange();
-    cloudStatus(saved===state.seq?'Синхронно':'Отправляю…');
+    if(saved===state.seq && !pendingManual){
+      recordExchange();
+      cloudStatus('В облаке');
+      if(manual) draw();
+    }else cloudStatus('Отправляю…');
     return {seq:saved};
   } catch(e) {
-    if(client===vaultClient && e.message==='Повторить сверку') queueVault(350);
+    if(document.hidden)return;
+    if(client===vaultClient && e.message==='Повторить сверку') queueVault(350,manual);
     if(client===vaultClient) cloudStatus(/^(Разные версии|Сверка отменена|Повторить)/.test(e.message)?e.message:'Проверь облако');
   } finally { vaultBusy=false; }
 }
@@ -1260,30 +1303,42 @@ function startSync(manual=false) {
   const raw=localStorage.getItem('vault84');
   if(!raw) {stopVault();return sync81.start();}
   sync81.stop();
-  if(!vaultBusy || !vaultClient || !manual) {
+  if(!vaultClient || !manual || !vaultBusy) {
     stopVault();
     vaultClient=stateClient(JSON.parse(raw),localStorage.getItem('pair81'));
   }
-  cloudStatus('WebDAV');
+  cloudStatus(navigator.onLine===false?'Нет сети':'Сверяю…');
   queueVault(0,manual);
 }
+// iOS can resume a suspended page without delivering a new network event.
+let lastWake=0;
+function resumeSync(){
+  if(document.hidden || !localStorage.getItem('pair81'))return;
+  const now=Date.now();
+  if(now-lastWake<1000 && (vaultClient || !localStorage.getItem('vault84')))return;
+  lastWake=now;
+  if(vaultClient) {cloudStatus('Сверяю…');queueVault(0);}
+  else startSync();
+}
+window.addEventListener('focus',resumeSync);
 window.addEventListener('online', () => startSync());
 window.addEventListener('offline', () => startSync());
-window.addEventListener('pagehide', () => {stopVault();sync81.stop();});
+window.addEventListener('pagehide', () => {lastWake=0;stopVault();sync81.stop();});
 window.addEventListener('pageshow', e => {
-  if (e.persisted) startSync();
+  if (e.persisted) resumeSync();
 });
 window.addEventListener('storage', e => {
   if (e.key === 'pair81' || e.key==='vault84') startSync();
 });
-document.addEventListener('visibilitychange', () => document.hidden ? (vaultWatch?.abort(),sync81.stop()) : startSync());
+document.addEventListener('visibilitychange', () => document.hidden ? (lastWake=0,vaultRead?.abort(),vaultWatch?.abort(),sync81.stop()) : resumeSync());
 startSync();
 draw();
 wake();
 if (recovery.length) notify(recovery.join(' '));
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?release=8.6.7').then(() => navigator.serviceWorker.ready).then(() => {
+  navigator.serviceWorker.register('./sw.js?release=8.6.8').then(() => navigator.serviceWorker.ready).then(() => {
     offline = true;
     badge();
   }).catch(() => notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'));
 }
+

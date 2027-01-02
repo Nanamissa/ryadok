@@ -226,7 +226,10 @@ export async function mergeVault(book,prefs,remote,base,choose) {
     const iRow=q ? p.Parts.findIndex((t,j)=>t.Row>q.Parts[j]?.Row) : -1;
     const label=iRow<0 ? p.Name : p.Name+' · '+p.Parts[iRow].Name+
       ' · провязано на телефоне '+p.Parts[iRow].Row+', в облаке '+q.Parts[iRow].Row;
-    if (take(p.SyncId,label,local,cloud,iRow>=0)) next.Projects[i]=withLocalFiles(q,p);
+    const decision=q && [p.SyncId,p.Selected,p.Parts[p.Selected].Row,q.Selected,q.Parts[q.Selected].Row].join(':');
+    // A confirmed rollback applies only to the same unchanged phone snapshot.
+    const approved=local===last && Array.isArray(remote?.book.Approved) && remote.book.Approved.includes(decision);
+    if (take(p.SyncId,label,local,cloud,iRow>=0 && !approved)) next.Projects[i]=withLocalFiles(q,p);
     projects.delete(p.SyncId);
   }
   for (const p of projects.values()) {

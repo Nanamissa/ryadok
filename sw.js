@@ -1,11 +1,11 @@
 const prefix = 'ryadok8:' + self.registration.scope + ':';
-const build = prefix + '8.6.15';
+const build = prefix + '8.6.15-r2';
 const root = self.registration.scope;
 const assets = ['index.html', 'vault.js', 'pdf.min.mjs', 'pdf.worker.min.mjs', 'app.js', 'conversion.js', 'storage.js', 'ui.js', 'jacquard.js','grid.js', 'scanner.js', 'jsQR.js', 'sync.js', 'transport.js', 'core.js', 'model.js', 'plan.js', 'tonight.js', 'import.js', 'voice.js', 'style.css', 'app.webmanifest', 'apple-touch-icon.png', 'icon.svg'].map(name => new URL(name, root).href);
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(build);
   await Promise.all(assets.map(async url => {
-    const response = await fetch(url + '?release=8.6.15', {cache:'no-store'});
+    const response = await fetch(url + '?release=8.6.15-r2', {cache:'no-store'});
     if (!response.ok) throw Error('Не загружен ' + url);
     await cache.put(url, response);
   }));

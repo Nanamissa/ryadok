@@ -96,7 +96,7 @@ import { conversion } from './conversion.js';
 import { events, id, part, project, current, valid, ended, row, stats, next, done, step, trackRow, adjust, parsePlan, finishChoice, finish } from './core.js';
 import { listen, stop } from './voice.js';
 import { recovery, readLocal, writeLocal, readUpdate, saveState, attachmentKeys, removeUnused, normalize, upload, load } from './storage.js';
-import { $, esc, btn } from './ui.js';
+import { $, esc, btn, projectList } from './ui.js';
 import { paintGrid, mark } from './grid.js';
 import { createScanner } from './scanner.js';
 const modal = $('#modal'),
@@ -251,7 +251,7 @@ function draw() {
     if (upcoming.length && prefs.early) hint += '<small>Следующий повтор · ряд ' + Math.min(...upcoming) + '</small>';
   }
   let rows = active.map(c => '<span>' + esc(c.Name) + ' · ' + done(c, t.Row) + ' из ' + c.Times + ' · ' + (now.includes(c) ? 'сейчас' : 'ряд ' + next(c, t.Row)) + '</span>').join('');
-  $('#content').innerHTML = '<div class="card"><h1>' + esc(p.Name) + '</h1>' + btn('parts', esc(t.Name) + '  ▾', 'mint') + '<div class="kicker">' + (ended(t) ? 'Завершено' : 'Текущий ряд') + (t.Goal ? ' из ' + t.Goal : '') + '</div>' + btn('edit', at, at > 999 ? 'long' : 'plainNumber').replace('<button', '<button id="count"') + (t.Goal ? '<progress max="' + t.Goal + '" value="' + t.Row + '"></progress>' : '') + '<small>Провязано ' + t.Row + (live ? ' · ' + live + (live !== after ? ' → ' + after : '') + ' п.' : '') + '</small>' + hint + '<div class="actions">' + btn('minus', '−', 'rose') + btn(pause ? 'confirm' : ended(t) ? 'parts' : 'plus', pause ? 'Дальше' : ended(t) ? 'К деталям' : '+', 'wine') + '</div>' + btn('cycles', rows || '+ Добавить повтор', 'strip wide ' + (now.length ? 'warn' : 'mint')) + (t.Note ? btn('plan', 'Инструкция · стр. ' + esc(t.Page), 'plain') : '') + (!t.Goal && t.Note ? btn('finish', t.Finished ? 'Продолжить' : 'Завершить этап', 'wide rose') : '') + '</div>' + '<div class="notices">' + (!ready && (prefs.tone || prefs.say) ? btn('startAudio', 'Включить звук', 'green') : '') + '</div>' + btn('mic', mic ? esc(spoken) + ' · Стоп' : canMic ? 'Включить микрофон' : 'Как включить микрофон', 'wide ' + (mic ? 'wine' : 'green')).replace('<button', '<button id="voice"') + '<small id="screenInfo"></small>';
+  $('#content').innerHTML = '<div class="card"><h1>' + (p.Completed ? '✓ ' : '') + esc(p.Name) + '</h1>' + btn('parts', esc(t.Name) + '  ▾', 'mint') + '<div class="kicker">' + (ended(t) ? 'Завершено' : 'Текущий ряд') + (t.Goal ? ' из ' + t.Goal : '') + '</div>' + btn('edit', at, at > 999 ? 'long' : 'plainNumber').replace('<button', '<button id="count"') + (t.Goal ? '<progress max="' + t.Goal + '" value="' + t.Row + '"></progress>' : '') + '<small>Провязано ' + t.Row + (live ? ' · ' + live + (live !== after ? ' → ' + after : '') + ' п.' : '') + '</small>' + hint + '<div class="actions">' + btn('minus', '−', 'rose') + btn(pause ? 'confirm' : ended(t) ? 'parts' : 'plus', pause ? 'Дальше' : ended(t) ? 'К деталям' : '+', 'wine') + '</div>' + btn('cycles', rows || '+ Добавить повтор', 'strip wide ' + (now.length ? 'warn' : 'mint')) + (t.Note ? btn('plan', 'Инструкция · стр. ' + esc(t.Page), 'plain') : '') + (!t.Goal && t.Note ? btn('finish', t.Finished ? 'Продолжить' : 'Завершить этап', 'wide rose') : '') + '</div>' + '<div class="notices">' + (!ready && (prefs.tone || prefs.say) ? btn('startAudio', 'Включить звук', 'green') : '') + '</div>' + btn('mic', mic ? esc(spoken) + ' · Стоп' : canMic ? 'Включить микрофон' : 'Как включить микрофон', 'wide ' + (mic ? 'wine' : 'green')).replace('<button', '<button id="voice"') + '<small id="screenInfo"></small>';
   const line=!ended(t) && !pause && lineFor(t);
   if(line){
     const actions=$('#content .actions');
@@ -697,7 +697,7 @@ async function showDoc(index) {
 function conversionButton() {
   return btn('convert', 'План из PDF через ChatGPT', 'wide plain');
 }
-async function action(a, i) {
+async function action(a, i, projectId) {
   if (a === 'convert') return conversion(popup, plan => {
     add(plan);
     changed();
@@ -815,11 +815,24 @@ async function action(a, i) {
     return sound(chartSpeech(lineFor(t)));
   }
   if (a === 'close') return close();
-  if (a === 'list' && mic) off();
-  if (a === 'list') return popup('Изделия', '<span hidden id="projectList"></span>'+ (book?.Projects || []).map((q, j) => btn('pick', esc(q.Name) + '<small>' + esc(q.Parts[q.Selected].Name) + ' · ряд ' + row(q.Parts[q.Selected]) + '</small>', 'entry wide ' + (q === p ? 'active' : ''), j)).join('') + btn('new', '+ Новое изделие', 'wide wine') + btn('import', 'Открыть план или копию', 'wide mint') + conversionButton());
+  if (a === 'finishProject' || a === 'resumeProject') {
+    const item = book?.Projects[i], finish = a === 'finishProject';
+    if (!item || item.SyncId !== projectId || !!item.Completed === finish) return action('list');
+    if (finish && !confirm('Завершить «' + item.Name + '»? Все ряды и детали сохранятся.')) return;
+    item.Completed = finish;
+    item.CompletionChangedAt = Math.max(Date.now(), (item.CompletionChangedAt || 0) + 1);
+    changed();
+    return action('list');
+  }
+  if (a === 'list' || a === 'archive') {
+    if (mic) off();
+    return popup('Изделия', '<span hidden id="projectList" data-tab="' + a + '"></span>' + projectList(book, a === 'archive') +
+      btn('new', '+ Новое изделие', 'wide wine') + btn('import', 'Открыть план или копию', 'wide mint') + conversionButton());
+  }
   if (a === 'terms') return popup('Сокращения', '<p>ЛС · лицевая сторона<br>ИС · изнаночная сторона<br>лиц. · лицевая петля<br>изн. · изнаночная петля<br>п. · петля<br>р. · ряд<br>ДП · двойная петля в укороченном ряду<br>лпз · провязать лицевой за переднюю и заднюю стенки одной петли<br>П1Л / П1П · прибавка с наклоном влево / вправо</p>' + btn('doc', 'Открыть описание', 'wide mint'));
   if (a === 'new') return form('Новое изделие', [['Название', ''], ['Первая деталь', 'Корпус']], (name, d) => add(project(name, d)));
   if (a === 'pick') {
+    if (!book?.Projects[i] || book.Projects[i].SyncId !== projectId) return action('list');
     book.Selected = i;
     close();
     return changed(true);
@@ -937,7 +950,7 @@ async function action(a, i) {
       btn('daily','Автокопии за неделю','wide plain') +
       btn('import', 'Восстановить из копии', 'wide mint') +
       '<small>Изделия из копии добавятся к текущим. Перед удалением приложения сохрани копию на устройстве.</small>' +
-      '<p class="sub">Рядок 8.6.15 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
+      '<p class="sub">Рядок 8.6.17 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
   }
   if (a === 'download') return backup();
   if (a === 'doc') return showDoc();
@@ -985,7 +998,7 @@ document.addEventListener('click', e => {
   let b = e.target.closest('[data-a]');
   if (!b) return;
   e.preventDefault();
-  action(b.dataset.a, Number(b.dataset.i)).catch(e => {
+  action(b.dataset.a, Number(b.dataset.i), b.dataset.project).catch(e => {
     if (e.name !== 'AbortError') problem(e);
   });
 });
@@ -1116,7 +1129,7 @@ function listsOpen(){
 function refreshList(){
   if(!listsOpen())return;
   const offset=body.scrollTop;
-  action($('#projectList')?'list':'parts').catch(problem);
+  action($('#projectList')?.dataset.tab || 'parts').catch(problem);
   body.scrollTop=offset;
 }
 let vaultRead,vaultDeferred=false;
@@ -1345,7 +1358,7 @@ draw();
 wake();
 if (recovery.length) notify(recovery.join(' '));
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?release=8.6.15').then(() => navigator.serviceWorker.ready).then(() => {
+  navigator.serviceWorker.register('./sw.js?release=8.6.17').then(() => navigator.serviceWorker.ready).then(() => {
     offline = true;
     badge();
   }).catch(() => notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'));

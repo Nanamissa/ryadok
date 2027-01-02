@@ -36,7 +36,8 @@ export async function makeDelta(base, value, origin) {
   const items={}, trails={};
   for (const p of value.book.Projects) {
     const original=base.book.Projects.find(q=>q.SyncId===p.SyncId);
-    if (!original) return null;
+    if (!original || !!original.Completed!==!!p.Completed ||
+        (original.CompletionChangedAt||0)!==(p.CompletionChangedAt||0)) return null;
     const before=await capture(original), after=await capture(p);
     if (before.plan!==after.plan) return null;
     if ((original.RowTrail??null)!==(p.RowTrail??null)) trails[p.SyncId]=p.RowTrail??null;
@@ -124,6 +125,10 @@ export function stateClient(config,code) {
 function clean(p) {
   const out={Name:p.Name, SyncId:p.SyncId, RowTrail:p.RowTrail??null, Selected:p.Selected, Pages:[], LastPage:1,
     Upgraded:p.Upgraded, Parts:p.Parts.map(({Grid,OtherGrids,...part})=>part)};
+  if(p.CompletionChangedAt) {
+    out.Completed=!!p.Completed;
+    out.CompletionChangedAt=p.CompletionChangedAt;
+  }
   setTempos(out,tempos(p));
   return out;
 }
@@ -252,6 +257,14 @@ export async function mergeVault(book,prefs,remote,base,choose) {
   for(const p of next.Projects){
     const here=book?.Projects.find(q=>q.SyncId===p.SyncId), there=cloudProjects.get(p.SyncId);
     if(!here || !there || conflicts.includes(p.SyncId)) continue;
+    const localAt=here.CompletionChangedAt||0, cloudAt=there.CompletionChangedAt||0;
+    if(localAt || cloudAt) {
+      const status=cloudAt>localAt || (cloudAt===localAt && there.Completed) ? there : here;
+      p.Completed=!!status.Completed;
+      p.CompletionChangedAt=status.CompletionChangedAt;
+      pull ||= !!here.Completed!==p.Completed || localAt!==p.CompletionChangedAt;
+      push ||= !!there.Completed!==p.Completed || cloudAt!==p.CompletionChangedAt;
+    }
     const a=tempos(here),b=tempos(there),merged=mergeTempos(a,b);
     pull ||= JSON.stringify(a)!==JSON.stringify(merged);
     push ||= JSON.stringify(b)!==JSON.stringify(merged);

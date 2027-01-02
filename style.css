@@ -576,3 +576,11 @@ dialog:has(#jac:not([hidden])) .scroll { max-height: 32dvh; }
 #chart86 .rowStart { position:absolute; top:50%; transform:translateY(-50%); }
 #chart86 .rowStart.left { right:calc(100% + 2px); }
 #chart86 .rowStart.right { left:calc(100% + 2px); }
+
+.project-tabs {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.project-tabs button { padding: 9px 3px; font-size: 14px; }

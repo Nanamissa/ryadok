@@ -157,11 +157,16 @@ function problem(e) {
 function persist() {
   saveState(state, book, problem);
 }
-function changed() {
+function changed(explicit=false) {
   const before = state.book;
   try {
     if (!valid(book)) throw Error('Некорректный план');
     normalize(book);
+    const [old,oldPart]=current(before), [active,part]=current(book);
+    if(!applyingCloud && (explicit===true || old?.SyncId!==active.SyncId ||
+       old?.Selected!==active.Selected || oldPart?.Row!==part.Row ||
+       oldPart?.Finished!==part.Finished || oldPart?.GuideIndex!==part.GuideIndex))
+      book.ActiveAt=Math.max(Date.now(),(Number(before?.ActiveAt)||0)+1);
     state.book = copy(book);
     persist();
   } catch (e) {
@@ -817,7 +822,7 @@ async function action(a, i) {
   if (a === 'pick') {
     book.Selected = i;
     close();
-    return changed();
+    return changed(true);
   }
   if (a === 'parts') return popup('Детали', '<span hidden id="partList"></span>'+ p.Parts.map((u, j) => btn('go', esc(u.Name) + '<small>' + (ended(u) ? 'Завершено' : 'Ряд ' + row(u) + (u.Goal ? ' из ' + u.Goal : '')) + '</small>', 'wide entry ' + (u === t ? 'active' : ''), j)).join('') + btn('newpart', '+ Деталь', 'wide wine') + btn('rename', 'Изменить названия', 'wide plain'));
   if (a === 'newpart') return form('Новая деталь', [['Название', '']], name => p.Selected = p.Parts.push(part(name)) - 1);
@@ -932,7 +937,7 @@ async function action(a, i) {
       btn('daily','Автокопии за неделю','wide plain') +
       btn('import', 'Восстановить из копии', 'wide mint') +
       '<small>Изделия из копии добавятся к текущим. Перед удалением приложения сохрани копию на устройстве.</small>' +
-      '<p class="sub">Рядок 8.6.8 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
+      '<p class="sub">Рядок 8.6.15 · ' + (offline ? 'Рядок доступен без интернета.' : 'Для работы без интернета дождись отметки «Готово офлайн».') + '</p>');
   }
   if (a === 'download') return backup();
   if (a === 'doc') return showDoc();
@@ -1253,7 +1258,7 @@ async function vaultTick(client,manual) {
     if(!ready()) {if(client===vaultClient) queueVault(150,manual);return;}
     const base=JSON.parse(localStorage.getItem('vaultBase')||'{}');
     const result=await mergeVault(book,prefs,data,base,label=>{
-      if(!manual || !ready()) throw Error('Разные версии · сверить');
+      if(!manual || !ready()) return null;
       if(confirm(label+' · оставить версию телефона?')) return true;
       if(confirm(label+' · принять версию облака?')) return false;
       throw Error('Сверка отменена');
@@ -1271,7 +1276,7 @@ async function vaultTick(client,manual) {
         savePrefs();
         draw();
         if(viewer) {
-          if(previous?.Selected!==current(book)[0]?.Selected) close();
+          if(previous?.SyncId!==current(book)[0]?.SyncId || previous?.Selected!==current(book)[0]?.Selected) close();
           else paintGrid(book,viewer,body);
         }
       } finally {applyingCloud=false;}
@@ -1287,6 +1292,10 @@ async function vaultTick(client,manual) {
     }
     if(client!==vaultClient) return;
     localStorage.setItem('vaultBase',JSON.stringify(result.versions));
+    if(result.conflicts.length) {
+      cloudStatus('Разные версии · сверить');
+      return {seq:saved};
+    }
     if(saved===state.seq && !pendingManual){
       recordExchange();
       cloudStatus('В облаке');
@@ -1336,7 +1345,7 @@ draw();
 wake();
 if (recovery.length) notify(recovery.join(' '));
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js?release=8.6.8').then(() => navigator.serviceWorker.ready).then(() => {
+  navigator.serviceWorker.register('./sw.js?release=8.6.15').then(() => navigator.serviceWorker.ready).then(() => {
     offline = true;
     badge();
   }).catch(() => notify('Не удалось подготовить офлайн-режим. Открой приложение снова с интернетом.'));

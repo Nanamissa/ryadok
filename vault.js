@@ -31,6 +31,7 @@ export async function exchange(config, code, name, value, tag) {
 // A delta always describes all progress differences from the encrypted plan.
 // Replacing it does not depend on receiving previous updates in order.
 export async function makeDelta(base, value, origin) {
+  if(JSON.stringify(base.book.Deleted||[])!==JSON.stringify(value.book.Deleted||[]))return null;
   if (base.book.Projects.length!==value.book.Projects.length) return null;
   const items={}, trails={};
   for (const p of value.book.Projects) {
@@ -42,7 +43,8 @@ export async function makeDelta(base, value, origin) {
     if (JSON.stringify(before)!==JSON.stringify(after)) items[p.SyncId]=after;
   }
 
-  return {id:'progress',origin,items,trails,tone:value.tone,notices:value.notices};
+  return {id:'progress',origin,items,trails,activeId:value.book.Projects[value.book.Selected]?.SyncId,
+    activeAt:value.book.ActiveAt||0,tone:value.tone,notices:value.notices};
 }
 
 export async function expandDelta(base, delta, origin) {
@@ -55,6 +57,11 @@ export async function expandDelta(base, delta, origin) {
   }
   for (const p of next.book.Projects) if (delta.trails && Object.hasOwn(delta.trails,p.SyncId))
     p.RowTrail=delta.trails[p.SyncId];
+  if(delta.activeId!=null) {
+    next.book.Selected=next.book.Projects.findIndex(p=>p.SyncId===delta.activeId);
+    if(next.book.Selected<0) throw Error('Нет выбранного изделия');
+    next.book.ActiveAt=delta.activeAt||0;
+  }
   next.tone=delta.tone;
   next.notices=delta.notices;
   return next;
@@ -161,20 +168,40 @@ export async function mergeVault(book,prefs,remote,base,choose) {
     throw Error('Повреждённая копия');
   const next=structuredClone(book || {Projects:[],Selected:0});
   if(!next.Projects.length && remote?.book.Projects[remote.book.Selected]) next.Selected=remote.book.Selected;
-  const versions={};
+  const versions={}, conflicts=[];
   let push=false, pull=false;
   function take(key,label,local,cloud,decrease=false) {
     const different=local!==cloud && cloud!==undefined;
     let receive=different && (local===undefined || local===base[key]);
-    if (different && (decrease || !receive) && cloud!==base[key]) receive=!choose(label);
+    if (different && (decrease || !receive) && cloud!==base[key]) {
+      const decision=choose(label);
+      if(decision==null) {
+        conflicts.push(key);
+        if(base[key]!=null) versions[key]=base[key];
+        return false;
+      }
+      receive=!decision;
+    }
     versions[key]=receive?cloud:local;
     if (receive) pull=true;
     else if (local!==cloud) push=true;
     return receive;
   }
+  const deleted=new Set([...(next.Deleted||[]),...(remote?.book.Deleted||[])]);
+  if(deleted.size>10000 || [...deleted].some(k=>!uuid(k))) throw Error('Некорректное удаление');
+  if(deleted.size) {
+    const active=next.Projects[next.Selected];
+    pull ||= deleted.size!==(next.Deleted||[]).length || next.Projects.some(p=>deleted.has(p.SyncId));
+    push ||= deleted.size!==(remote?.book.Deleted||[]).length;
+    next.Deleted=[...deleted].sort();
+    next.Projects=next.Projects.filter(p=>!deleted.has(p.SyncId));
+    next.Selected=next.Projects.indexOf(active);
+    if(next.Selected<0){next.Selected=0; next.ActiveAt=0;}
+  }
   const projects = new Map();
   for (const p of remote?.book.Projects || []) {
     if (!uuid(p.SyncId) || projects.has(p.SyncId)) throw Error('Проверь идентификаторы изделий');
+    if(deleted.has(p.SyncId)){push=true;continue;}
     projects.set(p.SyncId,p);
   }
   const version=async p=>{
@@ -208,11 +235,20 @@ export async function mergeVault(book,prefs,remote,base,choose) {
     pull=true;
   }
   if (!next.Projects.length) return null;
+  // Match by ID, as the same project can have different list positions.
+  const active=remote?.book.Projects[remote.book.Selected]?.SyncId;
+  const remoteTime=remote?.book.ActiveAt||0, localTime=next.ActiveAt||0;
+  const hereId=next.Projects[next.Selected]?.SyncId;
+  if(active && !deleted.has(active) && (remoteTime>localTime || (remoteTime===localTime && (!localTime || active>hereId)))) {
+    pull ||= active!==hereId || remoteTime!==localTime;
+    next.Selected=next.Projects.findIndex(p=>p.SyncId===active);
+    next.ActiveAt=remoteTime;
+  } else if(active && (active!==hereId || remoteTime!==localTime)) push=true;
   // Resolve timing separately, even when both devices have identical rows.
   const cloudProjects=new Map((remote?.book.Projects||[]).map(p=>[p.SyncId,p]));
   for(const p of next.Projects){
     const here=book?.Projects.find(q=>q.SyncId===p.SyncId), there=cloudProjects.get(p.SyncId);
-    if(!here || !there) continue;
+    if(!here || !there || conflicts.includes(p.SyncId)) continue;
     const a=tempos(here),b=tempos(there),merged=mergeTempos(a,b);
     pull ||= JSON.stringify(a)!==JSON.stringify(merged);
     push ||= JSON.stringify(b)!==JSON.stringify(merged);
@@ -221,7 +257,10 @@ export async function mergeVault(book,prefs,remote,base,choose) {
   const sound=(a,b)=>String(+!!a)+Number(!!b);
   const useRemote=take('sound','Уведомления',sound(prefs.tone,prefs.inc),remote && sound(remote.tone,remote.notices));
   const tone=useRemote?remote.tone:prefs.tone, notices=useRemote?remote.notices:prefs.inc;
-  return {next,pull,versions,tone,notices,upload:push?{id:'state',tone,notices,
-    book:{Selected:next.Selected,Projects:next.Projects.map(clean)}}:null};
+  const keepSound=conflicts.includes('sound');
+  return {next,pull,versions,tone,notices,conflicts,upload:push?{id:'state',
+    tone:keepSound?remote.tone:tone,notices:keepSound?remote.notices:notices,
+    book:{Selected:next.Selected,Deleted:next.Deleted||[],ActiveAt:next.ActiveAt||0,Projects:next.Projects.map(p=>
+      clean(conflicts.includes(p.SyncId)?cloudProjects.get(p.SyncId):p))}}:null};
 }
 
